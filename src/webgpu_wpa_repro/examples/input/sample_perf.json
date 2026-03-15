@@ -1,0 +1,23 @@
+{
+  "fps": 33.5,
+  "gpu_util": 39.0,
+  "cpu_util": 78.0,
+  "memory_mb": 6144,
+  "vram_mb": 4096,
+  "api_counts": {
+    "createBindGroup": 200,
+    "createComputePipeline": 1,
+    "queue.writeBuffer": 84,
+    "mapAsync": 0
+  },
+  "api_durations_ms": {
+    "createBindGroup": 18.4,
+    "createComputePipeline": 121.7,
+    "queue.writeBuffer": 8.1
+  },
+  "issues": [
+    "render loop contains repeated bind group creation",
+    "startup latency is dominated by pipeline creation",
+    "upload path is fragmented"
+  ]
+}

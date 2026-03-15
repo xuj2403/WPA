@@ -1,0 +1,16 @@
+{
+  "case_id": "case_async_pipeline",
+  "title": "Use async pipeline creation for better startup latency",
+  "tags": "pipeline async startup latency compile",
+  "symptoms": [
+    "createComputePipeline blocks initialization",
+    "slow first token or first frame",
+    "pipeline compilation dominates startup latency"
+  ],
+  "pog": [
+    "replace createComputePipeline with createComputePipelineAsync",
+    "prewarm pipelines during initialization"
+  ],
+  "before_code": "const pipeline = device.createComputePipeline(desc);",
+  "after_code": "const pipeline = await device.createComputePipelineAsync(desc);"
+}

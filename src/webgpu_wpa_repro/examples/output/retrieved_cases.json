@@ -1,0 +1,67 @@
+[
+  {
+    "case_id": "case_batch_writes",
+    "title": "Batch writeBuffer updates",
+    "symptoms": [
+      "many small queue.writeBuffer operations",
+      "high CPU overhead from command submission",
+      "buffer upload stalls"
+    ],
+    "pog": [
+      "merge uploads into fewer writes",
+      "use staging or ring buffer"
+    ],
+    "before_code": "queue.writeBuffer(buffer, offset, data);",
+    "after_code": "batchedWriteBuffer(device, queue, buffer, updates);",
+    "score": 0.32747730557500543
+  },
+  {
+    "case_id": "case_reduce_readback",
+    "title": "Reduce frequent mapAsync readback",
+    "symptoms": [
+      "frequent GPU to CPU readback",
+      "synchronization delay due to mapAsync",
+      "GPU idle during CPU waiting"
+    ],
+    "pog": [
+      "reduce readback frequency",
+      "use double buffering or delayed reads"
+    ],
+    "before_code": "await stagingBuffer.mapAsync(GPUMapMode.READ);",
+    "after_code": "read back once every N frames using double buffering.",
+    "score": 0.19003774422376468
+  },
+  {
+    "case_id": "case_bind_group_cache",
+    "title": "Cache repeated bind groups in render loop",
+    "symptoms": [
+      "createBindGroup is called every frame",
+      "CPU utilization is high while GPU utilization is low",
+      "frame rate unstable due to object allocation and validation"
+    ],
+    "pog": [
+      "cache reusable bind groups",
+      "reuse by layout and resource identity",
+      "avoid per-frame createBindGroup"
+    ],
+    "before_code": "const bindGroup = device.createBindGroup({ layout, entries });",
+    "after_code": "const bindGroup = getOrCreateBindGroup(device, layout, entries, cacheKey);",
+    "score": 0.1884912391027957
+  },
+  {
+    "case_id": "case_async_pipeline",
+    "title": "Use async pipeline creation for better startup latency",
+    "symptoms": [
+      "createComputePipeline blocks initialization",
+      "slow first token or first frame",
+      "pipeline compilation dominates startup latency"
+    ],
+    "pog": [
+      "replace createComputePipeline with createComputePipelineAsync",
+      "prewarm pipelines during initialization"
+    ],
+    "before_code": "const pipeline = device.createComputePipeline(desc);",
+    "after_code": "const pipeline = await device.createComputePipelineAsync(desc);",
+    "score": 0.17156084696873358
+  }
+]

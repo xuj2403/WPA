@@ -1,0 +1,16 @@
+{
+  "case_id": "case_reduce_readback",
+  "title": "Reduce frequent mapAsync readback",
+  "tags": "mapAsync readback sync delay double buffer",
+  "symptoms": [
+    "frequent GPU to CPU readback",
+    "synchronization delay due to mapAsync",
+    "GPU idle during CPU waiting"
+  ],
+  "pog": [
+    "reduce readback frequency",
+    "use double buffering or delayed reads"
+  ],
+  "before_code": "await stagingBuffer.mapAsync(GPUMapMode.READ);",
+  "after_code": "read back once every N frames using double buffering."
+}

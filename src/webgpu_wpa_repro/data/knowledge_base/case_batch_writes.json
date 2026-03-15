@@ -1,0 +1,16 @@
+{
+  "case_id": "case_batch_writes",
+  "title": "Batch writeBuffer updates",
+  "tags": "writeBuffer staging batch transfer",
+  "symptoms": [
+    "many small queue.writeBuffer operations",
+    "high CPU overhead from command submission",
+    "buffer upload stalls"
+  ],
+  "pog": [
+    "merge uploads into fewer writes",
+    "use staging or ring buffer"
+  ],
+  "before_code": "queue.writeBuffer(buffer, offset, data);",
+  "after_code": "batchedWriteBuffer(device, queue, buffer, updates);"
+}

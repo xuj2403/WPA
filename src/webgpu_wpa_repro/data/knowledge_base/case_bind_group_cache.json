@@ -1,0 +1,17 @@
+{
+  "case_id": "case_bind_group_cache",
+  "title": "Cache repeated bind groups in render loop",
+  "tags": "bindGroup cache render loop cpu overhead",
+  "symptoms": [
+    "createBindGroup is called every frame",
+    "CPU utilization is high while GPU utilization is low",
+    "frame rate unstable due to object allocation and validation"
+  ],
+  "pog": [
+    "cache reusable bind groups",
+    "reuse by layout and resource identity",
+    "avoid per-frame createBindGroup"
+  ],
+  "before_code": "const bindGroup = device.createBindGroup({ layout, entries });",
+  "after_code": "const bindGroup = getOrCreateBindGroup(device, layout, entries, cacheKey);"
+}

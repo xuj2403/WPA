@@ -1,0 +1,37 @@
+[
+  {
+    "issue": "高频重复创建 BindGroup",
+    "evidence": "createBindGroup 次数=200",
+    "optimization_goal": "降低 CPU 侧对象创建和驱动校验开销",
+    "action": "缓存可复用的 bindGroup，按纹理/缓冲区布局复用，而不是逐帧重新创建",
+    "priority": 1
+  },
+  {
+    "issue": "同步创建计算管线",
+    "evidence": "createComputePipeline 次数=1",
+    "optimization_goal": "减少初始化阶段阻塞和首帧延迟",
+    "action": "优先使用 createComputePipelineAsync，并在初始化阶段预热缓存",
+    "priority": 1
+  },
+  {
+    "issue": "CPU 侧准备与调度成为瓶颈",
+    "evidence": "CPU=78.0%, GPU=39.0%",
+    "optimization_goal": "提高 GPU 利用率",
+    "action": "合并命令编码、减少对象临时分配、将每帧常量更新批量化",
+    "priority": 1
+  },
+  {
+    "issue": "帧率偏低",
+    "evidence": "FPS=33.5",
+    "optimization_goal": "提升渲染吞吐和稳定性",
+    "action": "减少逐帧创建 GPU 资源，避免重复编译 shader/pipeline，并复用中间对象池",
+    "priority": 1
+  },
+  {
+    "issue": "小块频繁写入 GPU Buffer",
+    "evidence": "queue.writeBuffer 次数=84",
+    "optimization_goal": "减少 CPU-GPU 传输和命令提交开销",
+    "action": "批量合并写入，使用环形缓冲或 staging buffer，避免细粒度多次写入",
+    "priority": 2
+  }
+]
