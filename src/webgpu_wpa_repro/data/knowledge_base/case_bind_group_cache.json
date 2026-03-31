@@ -1,17 +1,189 @@
-{
-  "case_id": "case_bind_group_cache",
-  "title": "Cache repeated bind groups in render loop",
-  "tags": "bindGroup cache render loop cpu overhead",
-  "symptoms": [
-    "createBindGroup is called every frame",
-    "CPU utilization is high while GPU utilization is low",
-    "frame rate unstable due to object allocation and validation"
-  ],
-  "pog": [
-    "cache reusable bind groups",
-    "reuse by layout and resource identity",
-    "avoid per-frame createBindGroup"
-  ],
-  "before_code": "const bindGroup = device.createBindGroup({ layout, entries });",
-  "after_code": "const bindGroup = getOrCreateBindGroup(device, layout, entries, cacheKey);"
-}
+[
+  {
+    "case_id": "case_bind_group_cache_static_resources",
+    "title": "Cache bind groups for static buffers and textures reused across frames",
+    "tags": "bind group cache static resources texture sampler buffer",
+    "symptoms": [
+      "device.createBindGroup is called every frame for the same resources",
+      "CPU overhead grows even when scene content is unchanged",
+      "render loop allocates many short-lived bind group descriptors"
+    ],
+    "pog": [
+      "cache bind groups when underlying GPU resources do not change",
+      "use a stable cache key derived from pipeline layout and resource ids",
+      "invalidate the cache only when resource bindings change"
+    ],
+    "before_code": "function drawMesh(device, pass, pipeline, mesh, material, frameUniformBuffer) {\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      {\n        binding: 0,\n        resource: { buffer: frameUniformBuffer }\n      },\n      {\n        binding: 1,\n        resource: { buffer: material.uniformBuffer }\n      },\n      {\n        binding: 2,\n        resource: material.baseColorTexture.createView()\n      },\n      {\n        binding: 3,\n        resource: material.sampler\n      }\n    ]\n  });\n\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.setVertexBuffer(0, mesh.vertexBuffer);\n  pass.setIndexBuffer(mesh.indexBuffer, 'uint32');\n  pass.drawIndexed(mesh.indexCount, 1, 0, 0, 0);\n}",
+    "after_code": "const bindGroupCache = new Map();\n\nfunction getStaticMaterialBindGroup(device, pipeline, material, frameUniformBuffer) {\n  const key = [\n    pipeline.label || 'p0',\n    material.id,\n    frameUniformBuffer.label || 'frame0'\n  ].join(':');\n\n  if (!bindGroupCache.has(key)) {\n    const bindGroup = device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [\n        {\n          binding: 0,\n          resource: { buffer: frameUniformBuffer }\n        },\n        {\n          binding: 1,\n          resource: { buffer: material.uniformBuffer }\n        },\n        {\n          binding: 2,\n          resource: material.baseColorTexture.createView()\n        },\n        {\n          binding: 3,\n          resource: material.sampler\n        }\n      ]\n    });\n\n    bindGroupCache.set(key, bindGroup);\n  }\n\n  return bindGroupCache.get(key);\n}\n\nfunction drawMesh(device, pass, pipeline, mesh, material, frameUniformBuffer) {\n  const bindGroup = getStaticMaterialBindGroup(device, pipeline, material, frameUniformBuffer);\n\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.setVertexBuffer(0, mesh.vertexBuffer);\n  pass.setIndexBuffer(mesh.indexBuffer, 'uint32');\n  pass.drawIndexed(mesh.indexCount, 1, 0, 0, 0);\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_per_material",
+    "title": "Cache one bind group per material instead of recreating during every draw call",
+    "tags": "bind group cache material draw-call cpu overhead",
+    "symptoms": [
+      "materials are reused by many meshes but bind groups are rebuilt every draw",
+      "large scenes show CPU overhead in submission code",
+      "descriptor creation scales with draw count instead of material count"
+    ],
+    "pog": [
+      "create and cache bind groups at material initialization time",
+      "reuse material bind groups across all meshes using that material",
+      "rebuild only when material resources change"
+    ],
+    "before_code": "function renderScene(device, pass, pipeline, scene, cameraBuffer) {\n  for (const meshInstance of scene.meshInstances) {\n    const material = meshInstance.material;\n\n    const bindGroup = device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(1),\n      entries: [\n        { binding: 0, resource: { buffer: cameraBuffer } },\n        { binding: 1, resource: { buffer: material.paramsBuffer } },\n        { binding: 2, resource: material.albedoTexture.createView() },\n        { binding: 3, resource: material.normalTexture.createView() },\n        { binding: 4, resource: material.sampler }\n      ]\n    });\n\n    pass.setBindGroup(1, bindGroup);\n    pass.setVertexBuffer(0, meshInstance.mesh.vertexBuffer);\n    pass.setIndexBuffer(meshInstance.mesh.indexBuffer, 'uint32');\n    pass.drawIndexed(meshInstance.mesh.indexCount);\n  }\n}",
+    "after_code": "function ensureMaterialBindGroup(device, pipeline, material, cameraBuffer) {\n  if (material.bindGroup) return material.bindGroup;\n\n  material.bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(1),\n    entries: [\n      { binding: 0, resource: { buffer: cameraBuffer } },\n      { binding: 1, resource: { buffer: material.paramsBuffer } },\n      { binding: 2, resource: material.albedoTexture.createView() },\n      { binding: 3, resource: material.normalTexture.createView() },\n      { binding: 4, resource: material.sampler }\n    ]\n  });\n\n  return material.bindGroup;\n}\n\nfunction renderScene(device, pass, pipeline, scene, cameraBuffer) {\n  for (const meshInstance of scene.meshInstances) {\n    const material = meshInstance.material;\n    const bindGroup = ensureMaterialBindGroup(device, pipeline, material, cameraBuffer);\n\n    pass.setBindGroup(1, bindGroup);\n    pass.setVertexBuffer(0, meshInstance.mesh.vertexBuffer);\n    pass.setIndexBuffer(meshInstance.mesh.indexBuffer, 'uint32');\n    pass.drawIndexed(meshInstance.mesh.indexCount);\n  }\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_compute_pingpong",
+    "title": "Cache bind groups for ping-pong compute buffers by state pair",
+    "tags": "bind group cache compute ping-pong storage buffer",
+    "symptoms": [
+      "compute passes alternate between buffer A and buffer B",
+      "same two bind groups are recreated every iteration",
+      "simulation loop spends CPU time in descriptor setup"
+    ],
+    "pog": [
+      "pre-create bind groups for both ping-pong states",
+      "switch between cached bind groups during iteration",
+      "avoid per-step bind group creation in simulation loops"
+    ],
+    "before_code": "function runSimulationStep(device, encoder, pipeline, readBuffer, writeBuffer, paramsBuffer) {\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: { buffer: readBuffer } },\n      { binding: 1, resource: { buffer: writeBuffer } },\n      { binding: 2, resource: { buffer: paramsBuffer } }\n    ]\n  });\n\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.dispatchWorkgroups(256);\n  pass.end();\n}",
+    "after_code": "function createPingPongBindGroups(device, pipeline, bufferA, bufferB, paramsBuffer) {\n  return {\n    aToB: device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [\n        { binding: 0, resource: { buffer: bufferA } },\n        { binding: 1, resource: { buffer: bufferB } },\n        { binding: 2, resource: { buffer: paramsBuffer } }\n      ]\n    }),\n    bToA: device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [\n        { binding: 0, resource: { buffer: bufferB } },\n        { binding: 1, resource: { buffer: bufferA } },\n        { binding: 2, resource: { buffer: paramsBuffer } }\n      ]\n    })\n  };\n}\n\nfunction runSimulationStep(encoder, pipeline, pingPongBindGroups, stepIndex) {\n  const bindGroup = (stepIndex & 1) === 0\n    ? pingPongBindGroups.aToB\n    : pingPongBindGroups.bToA;\n\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.dispatchWorkgroups(256);\n  pass.end();\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_texture_view_reuse",
+    "title": "Reuse cached texture views and bind groups for post-processing passes",
+    "tags": "bind group cache texture view postprocess sampler",
+    "symptoms": [
+      "createView and createBindGroup are both called every frame for the same textures",
+      "post-processing chain incurs high CPU overhead",
+      "render graph nodes rebuild descriptors although attachments are stable"
+    ],
+    "pog": [
+      "cache texture views for stable textures",
+      "cache bind groups per pass and input/output attachment combination",
+      "rebuild only when the attachment is resized or replaced"
+    ],
+    "before_code": "function runBloomExtract(device, encoder, pipeline, hdrTexture, thresholdBuffer, outputTexture, sampler) {\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: hdrTexture.createView() },\n      { binding: 1, resource: sampler },\n      { binding: 2, resource: { buffer: thresholdBuffer } },\n      { binding: 3, resource: outputTexture.createView() }\n    ]\n  });\n\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.dispatchWorkgroups(120, 68);\n  pass.end();\n}",
+    "after_code": "const postFxCache = new Map();\n\nfunction getBloomExtractBindGroup(device, pipeline, hdrTexture, thresholdBuffer, outputTexture, sampler) {\n  if (!hdrTexture.cachedView) hdrTexture.cachedView = hdrTexture.createView();\n  if (!outputTexture.cachedView) outputTexture.cachedView = outputTexture.createView();\n\n  const key = [\n    'bloomExtract',\n    hdrTexture.label || 'hdr',\n    outputTexture.label || 'out',\n    thresholdBuffer.label || 'threshold'\n  ].join(':');\n\n  if (!postFxCache.has(key)) {\n    postFxCache.set(key, device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [\n        { binding: 0, resource: hdrTexture.cachedView },\n        { binding: 1, resource: sampler },\n        { binding: 2, resource: { buffer: thresholdBuffer } },\n        { binding: 3, resource: outputTexture.cachedView }\n      ]\n    }));\n  }\n\n  return postFxCache.get(key);\n}\n\nfunction runBloomExtract(device, encoder, pipeline, hdrTexture, thresholdBuffer, outputTexture, sampler) {\n  const bindGroup = getBloomExtractBindGroup(device, pipeline, hdrTexture, thresholdBuffer, outputTexture, sampler);\n\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.dispatchWorkgroups(120, 68);\n  pass.end();\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_multi_pass_graph",
+    "title": "Cache bind groups per render-graph node instead of rebuilding on graph execution",
+    "tags": "bind group cache render graph frame graph node",
+    "symptoms": [
+      "render graph executor creates the same bind groups every frame",
+      "pass descriptors remain stable across frames",
+      "CPU cost remains high even when graph topology does not change"
+    ],
+    "pog": [
+      "associate cached bind groups with graph nodes",
+      "store a resource version hash and rebuild only on dependency changes",
+      "separate graph compilation from graph execution"
+    ],
+    "before_code": "function executeFrameGraph(device, encoder, compiledGraph) {\n  for (const node of compiledGraph.nodes) {\n    const bindGroup = device.createBindGroup({\n      layout: node.pipeline.getBindGroupLayout(0),\n      entries: node.bindingEntries.map((entry) => {\n        if (entry.type === 'buffer') {\n          return { binding: entry.binding, resource: { buffer: entry.resource } };\n        }\n        return { binding: entry.binding, resource: entry.resource.createView() };\n      })\n    });\n\n    const pass = encoder.beginComputePass();\n    pass.setPipeline(node.pipeline);\n    pass.setBindGroup(0, bindGroup);\n    pass.dispatchWorkgroups(node.dispatchX, node.dispatchY || 1, node.dispatchZ || 1);\n    pass.end();\n  }\n}",
+    "after_code": "function getNodeVersionKey(node) {\n  return node.bindingEntries\n    .map((entry) => `${entry.binding}:${entry.resource.label || entry.resource.id || 'r'}`)\n    .join('|');\n}\n\nfunction ensureNodeBindGroup(device, node) {\n  const versionKey = getNodeVersionKey(node);\n\n  if (node.cachedBindGroup && node.cachedVersionKey === versionKey) {\n    return node.cachedBindGroup;\n  }\n\n  node.cachedBindGroup = device.createBindGroup({\n    layout: node.pipeline.getBindGroupLayout(0),\n    entries: node.bindingEntries.map((entry) => {\n      if (entry.type === 'buffer') {\n        return { binding: entry.binding, resource: { buffer: entry.resource } };\n      }\n      if (!entry.resource.cachedView) {\n        entry.resource.cachedView = entry.resource.createView();\n      }\n      return { binding: entry.binding, resource: entry.resource.cachedView };\n    })\n  });\n\n  node.cachedVersionKey = versionKey;\n  return node.cachedBindGroup;\n}\n\nfunction executeFrameGraph(device, encoder, compiledGraph) {\n  for (const node of compiledGraph.nodes) {\n    const bindGroup = ensureNodeBindGroup(device, node);\n\n    const pass = encoder.beginComputePass();\n    pass.setPipeline(node.pipeline);\n    pass.setBindGroup(0, bindGroup);\n    pass.dispatchWorkgroups(node.dispatchX, node.dispatchY || 1, node.dispatchZ || 1);\n    pass.end();\n  }\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_shadow_pass_per_light",
+    "title": "Cache shadow pass bind groups per light instead of per shadow draw",
+    "tags": "bind group cache shadow map light uniform",
+    "symptoms": [
+      "shadow rendering rebuilds the same light bind group for each mesh",
+      "multiple shadow-casting lights amplify CPU submission overhead",
+      "per-light state is stable within a shadow pass"
+    ],
+    "pog": [
+      "create one cached bind group per light shadow state",
+      "reuse that bind group for all draw calls in the light's shadow pass",
+      "rebuild only when shadow map or light uniform changes"
+    ],
+    "before_code": "function renderShadowPass(device, pass, pipeline, light, renderables) {\n  for (const renderable of renderables) {\n    const lightBindGroup = device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [\n        { binding: 0, resource: { buffer: light.shadowUniformBuffer } },\n        { binding: 1, resource: light.shadowMapTexture.createView() },\n        { binding: 2, resource: light.shadowSampler }\n      ]\n    });\n\n    pass.setPipeline(pipeline);\n    pass.setBindGroup(0, lightBindGroup);\n    pass.setVertexBuffer(0, renderable.mesh.vertexBuffer);\n    pass.setIndexBuffer(renderable.mesh.indexBuffer, 'uint32');\n    pass.drawIndexed(renderable.mesh.indexCount);\n  }\n}",
+    "after_code": "function ensureShadowLightBindGroup(device, pipeline, light) {\n  const version = `${light.id}:${light.shadowMapVersion || 0}:${light.uniformVersion || 0}`;\n\n  if (light.shadowBindGroup && light.shadowBindGroupVersion === version) {\n    return light.shadowBindGroup;\n  }\n\n  if (!light.shadowView) {\n    light.shadowView = light.shadowMapTexture.createView();\n  }\n\n  light.shadowBindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: { buffer: light.shadowUniformBuffer } },\n      { binding: 1, resource: light.shadowView },\n      { binding: 2, resource: light.shadowSampler }\n    ]\n  });\n  light.shadowBindGroupVersion = version;\n  return light.shadowBindGroup;\n}\n\nfunction renderShadowPass(device, pass, pipeline, light, renderables) {\n  const lightBindGroup = ensureShadowLightBindGroup(device, pipeline, light);\n\n  for (const renderable of renderables) {\n    pass.setPipeline(pipeline);\n    pass.setBindGroup(0, lightBindGroup);\n    pass.setVertexBuffer(0, renderable.mesh.vertexBuffer);\n    pass.setIndexBuffer(renderable.mesh.indexBuffer, 'uint32');\n    pass.drawIndexed(renderable.mesh.indexCount);\n  }\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_descriptor_hash",
+    "title": "Use a descriptor hash to cache equivalent bind groups from dynamic systems",
+    "tags": "bind group cache hash descriptor ecs",
+    "symptoms": [
+      "dynamic systems construct repeated but equivalent binding descriptors",
+      "resource combinations repeat across entities or jobs",
+      "descriptor building cost is visible in CPU profiles"
+    ],
+    "pog": [
+      "normalize binding descriptors into a stable hash key",
+      "cache bind groups by descriptor content rather than call site",
+      "deduplicate equivalent resource bindings across systems"
+    ],
+    "before_code": "function buildAndBind(device, pass, pipeline, bindings) {\n  const entries = [];\n\n  for (const binding of bindings) {\n    if (binding.kind === 'buffer') {\n      entries.push({\n        binding: binding.slot,\n        resource: {\n          buffer: binding.buffer,\n          offset: binding.offset || 0,\n          size: binding.size\n        }\n      });\n    } else if (binding.kind === 'texture') {\n      entries.push({\n        binding: binding.slot,\n        resource: binding.texture.createView(binding.viewDesc)\n      });\n    } else {\n      entries.push({\n        binding: binding.slot,\n        resource: binding.sampler\n      });\n    }\n  }\n\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries\n  });\n\n  pass.setBindGroup(0, bindGroup);\n}",
+    "after_code": "const descriptorCache = new Map();\n\nfunction makeBindingKey(bindings) {\n  return bindings\n    .map((binding) => {\n      if (binding.kind === 'buffer') {\n        return `b:${binding.slot}:${binding.buffer.label || binding.buffer.id}:${binding.offset || 0}:${binding.size || 0}`;\n      }\n      if (binding.kind === 'texture') {\n        return `t:${binding.slot}:${binding.texture.label || binding.texture.id}:${JSON.stringify(binding.viewDesc || {})}`;\n      }\n      return `s:${binding.slot}:${binding.sampler.label || binding.sampler.id}`;\n    })\n    .join('|');\n}\n\nfunction buildAndBind(device, pass, pipeline, bindings) {\n  const key = `${pipeline.label || 'p'}::${makeBindingKey(bindings)}`;\n\n  if (!descriptorCache.has(key)) {\n    const entries = [];\n\n    for (const binding of bindings) {\n      if (binding.kind === 'buffer') {\n        entries.push({\n          binding: binding.slot,\n          resource: {\n            buffer: binding.buffer,\n            offset: binding.offset || 0,\n            size: binding.size\n          }\n        });\n      } else if (binding.kind === 'texture') {\n        if (!binding._cachedView) {\n          binding._cachedView = binding.texture.createView(binding.viewDesc);\n        }\n        entries.push({\n          binding: binding.slot,\n          resource: binding._cachedView\n        });\n      } else {\n        entries.push({\n          binding: binding.slot,\n          resource: binding.sampler\n        });\n      }\n    }\n\n    descriptorCache.set(key, device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries\n    }));\n  }\n\n  pass.setBindGroup(0, descriptorCache.get(key));\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_resize_invalidation",
+    "title": "Cache bind groups but invalidate them only on resize-driven resource replacement",
+    "tags": "bind group cache resize invalidation swapchain history-buffer",
+    "symptoms": [
+      "history textures are recreated on resize and bind groups become stale",
+      "code recreates bind groups every frame to stay safe",
+      "CPU overhead remains high though resize is infrequent"
+    ],
+    "pog": [
+      "cache bind groups across frames",
+      "track a resize or resource-generation counter",
+      "recreate bind groups only when size-dependent resources change"
+    ],
+    "before_code": "function runTemporalResolve(device, encoder, pipeline, currentColor, historyColor, outputColor, paramsBuffer, sampler) {\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: currentColor.createView() },\n      { binding: 1, resource: historyColor.createView() },\n      { binding: 2, resource: outputColor.createView() },\n      { binding: 3, resource: sampler },\n      { binding: 4, resource: { buffer: paramsBuffer } }\n    ]\n  });\n\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.dispatchWorkgroups(160, 90);\n  pass.end();\n}",
+    "after_code": "function ensureTemporalResolveState(device, pipeline, state) {\n  const generation = `${state.resizeGeneration}:${state.currentColor.id}:${state.historyColor.id}:${state.outputColor.id}`;\n\n  if (state.bindGroup && state.bindGroupGeneration === generation) {\n    return state.bindGroup;\n  }\n\n  state.currentView = state.currentColor.createView();\n  state.historyView = state.historyColor.createView();\n  state.outputView = state.outputColor.createView();\n\n  state.bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: state.currentView },\n      { binding: 1, resource: state.historyView },\n      { binding: 2, resource: state.outputView },\n      { binding: 3, resource: state.sampler },\n      { binding: 4, resource: { buffer: state.paramsBuffer } }\n    ]\n  });\n\n  state.bindGroupGeneration = generation;\n  return state.bindGroup;\n}\n\nfunction runTemporalResolve(device, encoder, pipeline, state) {\n  const bindGroup = ensureTemporalResolveState(device, pipeline, state);\n\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.dispatchWorkgroups(160, 90);\n  pass.end();\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_pipeline_variant",
+    "title": "Cache bind groups by pipeline variant when layouts differ across feature toggles",
+    "tags": "bind group cache pipeline variant feature-toggle layout",
+    "symptoms": [
+      "different feature flags produce different pipeline layouts",
+      "bind groups are recreated blindly for every variant switch",
+      "resource bindings are stable within each variant"
+    ],
+    "pog": [
+      "partition bind group cache by pipeline variant key",
+      "reuse per-variant bind groups across frames",
+      "avoid cross-layout reuse while still caching within each variant"
+    ],
+    "before_code": "function drawDeferredLighting(device, pass, pipeline, gbuffer, lightingState) {\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: gbuffer.albedo.createView() },\n      { binding: 1, resource: gbuffer.normal.createView() },\n      { binding: 2, resource: gbuffer.depth.createView() },\n      { binding: 3, resource: lightingState.shadowAtlas.createView() },\n      { binding: 4, resource: lightingState.linearSampler },\n      { binding: 5, resource: { buffer: lightingState.lightBuffer } }\n    ]\n  });\n\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.draw(3, 1, 0, 0);\n}",
+    "after_code": "const deferredVariantCache = new Map();\n\nfunction getDeferredLightingBindGroup(device, pipeline, variantKey, gbuffer, lightingState) {\n  const key = [\n    variantKey,\n    gbuffer.albedo.id,\n    gbuffer.normal.id,\n    gbuffer.depth.id,\n    lightingState.shadowAtlas.id,\n    lightingState.lightBuffer.id\n  ].join(':');\n\n  if (!deferredVariantCache.has(key)) {\n    if (!gbuffer.albedoView) gbuffer.albedoView = gbuffer.albedo.createView();\n    if (!gbuffer.normalView) gbuffer.normalView = gbuffer.normal.createView();\n    if (!gbuffer.depthView) gbuffer.depthView = gbuffer.depth.createView();\n    if (!lightingState.shadowAtlasView) {\n      lightingState.shadowAtlasView = lightingState.shadowAtlas.createView();\n    }\n\n    deferredVariantCache.set(key, device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [\n        { binding: 0, resource: gbuffer.albedoView },\n        { binding: 1, resource: gbuffer.normalView },\n        { binding: 2, resource: gbuffer.depthView },\n        { binding: 3, resource: lightingState.shadowAtlasView },\n        { binding: 4, resource: lightingState.linearSampler },\n        { binding: 5, resource: { buffer: lightingState.lightBuffer } }\n      ]\n    }));\n  }\n\n  return deferredVariantCache.get(key);\n}\n\nfunction drawDeferredLighting(device, pass, pipeline, variantKey, gbuffer, lightingState) {\n  const bindGroup = getDeferredLightingBindGroup(device, pipeline, variantKey, gbuffer, lightingState);\n\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.draw(3, 1, 0, 0);\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_lru_streaming_assets",
+    "title": "Use an LRU bind group cache for streaming assets with repeated resource sets",
+    "tags": "bind group cache lru streaming assets texture",
+    "symptoms": [
+      "streaming content creates many recurring resource combinations",
+      "full caching causes memory growth while no caching causes CPU overhead",
+      "same tiles or materials reappear over time"
+    ],
+    "pog": [
+      "use an LRU cache to keep hot bind groups",
+      "evict cold entries when cache exceeds a size budget",
+      "balance descriptor reuse and memory growth in streaming workloads"
+    ],
+    "before_code": "function drawTile(device, pass, pipeline, tile) {\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: tile.heightTexture.createView() },\n      { binding: 1, resource: tile.albedoTexture.createView() },\n      { binding: 2, resource: tile.sampler },\n      { binding: 3, resource: { buffer: tile.paramsBuffer } }\n    ]\n  });\n\n  pass.setBindGroup(0, bindGroup);\n  pass.drawIndexed(tile.indexCount, 1, 0, 0, 0);\n}",
+    "after_code": "class LRUCache {\n  constructor(limit) {\n    this.limit = limit;\n    this.map = new Map();\n  }\n\n  get(key) {\n    if (!this.map.has(key)) return null;\n    const value = this.map.get(key);\n    this.map.delete(key);\n    this.map.set(key, value);\n    return value;\n  }\n\n  set(key, value) {\n    if (this.map.has(key)) this.map.delete(key);\n    this.map.set(key, value);\n    if (this.map.size > this.limit) {\n      const oldestKey = this.map.keys().next().value;\n      this.map.delete(oldestKey);\n    }\n  }\n}\n\nconst tileBindGroupCache = new LRUCache(128);\n\nfunction drawTile(device, pass, pipeline, tile) {\n  const key = `${tile.heightTexture.id}:${tile.albedoTexture.id}:${tile.paramsBuffer.id}`;\n  let bindGroup = tileBindGroupCache.get(key);\n\n  if (!bindGroup) {\n    if (!tile.heightView) tile.heightView = tile.heightTexture.createView();\n    if (!tile.albedoView) tile.albedoView = tile.albedoTexture.createView();\n\n    bindGroup = device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [\n        { binding: 0, resource: tile.heightView },\n        { binding: 1, resource: tile.albedoView },\n        { binding: 2, resource: tile.sampler },\n        { binding: 3, resource: { buffer: tile.paramsBuffer } }\n      ]\n    });\n\n    tileBindGroupCache.set(key, bindGroup);\n  }\n\n  pass.setBindGroup(0, bindGroup);\n  pass.drawIndexed(tile.indexCount, 1, 0, 0, 0);\n}"
+  },
+  {
+    "case_id": "case_bind_group_cache_prebuild_frame_resources",
+    "title": "Prebuild frame-stable bind groups during initialization instead of inside the hot loop",
+    "tags": "bind group cache prebuild init frame resources",
+    "symptoms": [
+      "bind groups for frame-global resources are created inside the render loop",
+      "camera and scene-wide resources change rarely",
+      "startup is acceptable but per-frame CPU overhead is unnecessarily high"
+    ],
+    "pog": [
+      "pre-create bind groups for frame-global resources at initialization",
+      "store them in renderer state and bind directly during frame execution",
+      "update or recreate only when the corresponding resources change"
+    ],
+    "before_code": "function renderFrame(device, pass, renderer) {\n  const frameBindGroup = device.createBindGroup({\n    layout: renderer.mainPipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: { buffer: renderer.cameraBuffer } },\n      { binding: 1, resource: { buffer: renderer.sceneBuffer } },\n      { binding: 2, resource: renderer.environmentTexture.createView() },\n      { binding: 3, resource: renderer.linearSampler }\n    ]\n  });\n\n  pass.setPipeline(renderer.mainPipeline);\n  pass.setBindGroup(0, frameBindGroup);\n\n  for (const draw of renderer.visibleDraws) {\n    pass.setVertexBuffer(0, draw.mesh.vertexBuffer);\n    pass.setIndexBuffer(draw.mesh.indexBuffer, 'uint32');\n    pass.drawIndexed(draw.mesh.indexCount);\n  }\n}",
+    "after_code": "function initRendererBindGroups(device, renderer) {\n  renderer.environmentView = renderer.environmentTexture.createView();\n  renderer.frameBindGroup = device.createBindGroup({\n    layout: renderer.mainPipeline.getBindGroupLayout(0),\n    entries: [\n      { binding: 0, resource: { buffer: renderer.cameraBuffer } },\n      { binding: 1, resource: { buffer: renderer.sceneBuffer } },\n      { binding: 2, resource: renderer.environmentView },\n      { binding: 3, resource: renderer.linearSampler }\n    ]\n  });\n}\n\nfunction renderFrame(device, pass, renderer) {\n  pass.setPipeline(renderer.mainPipeline);\n  pass.setBindGroup(0, renderer.frameBindGroup);\n\n  for (const draw of renderer.visibleDraws) {\n    pass.setVertexBuffer(0, draw.mesh.vertexBuffer);\n    pass.setIndexBuffer(draw.mesh.indexBuffer, 'uint32');\n    pass.drawIndexed(draw.mesh.indexCount);\n  }\n}"
+  }
+]

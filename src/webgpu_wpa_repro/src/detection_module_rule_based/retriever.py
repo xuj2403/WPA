@@ -12,21 +12,29 @@ from src.common.models import POGItem, RetrievedCase
 
 
 class KnowledgeRetriever:
+    # 构建向量知识库
     def __init__(self, kb_dir: str | Path) -> None:
         self.kb_dir = Path(kb_dir)
         self.docs = []
         self.payloads = []
+
         for path in sorted(self.kb_dir.glob('*.json')):
             payload = json.loads(path.read_text(encoding='utf-8'))
-            text = ' '.join(
-                payload.get('symptoms', []) +
-                payload.get('pog', []) +
-                [payload.get('title', ''), payload.get('tags', '')]
-            )
-            self.docs.append(text)
-            self.payloads.append(payload)
-        self.vectorizer = TfidfVectorizer(token_pattern=r'(?u)\b\w+\b')
-        self.matrix = self.vectorizer.fit_transform(self.docs) if self.docs else None
+            if isinstance(payload, list):
+                items = payload
+            else:
+                items = [payload]   
+
+            for item in items:
+                text = ' '.join(
+                item.get('symptoms', []) +
+                item.get('pog', []) +
+                [item.get('title', ''), item.get('tags', '')]
+        )
+            self.docs.append(text) #用于计算相似度的“语义文本”
+            self.payloads.append(item) #原始接送数据
+        self.vectorizer = TfidfVectorizer(token_pattern=r'(?u)\b\w+\b') #tf-idf切词器
+        self.matrix = self.vectorizer.fit_transform(self.docs) if self.docs else None #构建向量矩阵
 
     def retrieve(self, pog_items: List[POGItem], top_k: int = 5) -> List[RetrievedCase]:
         if not self.docs or self.matrix is None:

@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebGPU Real-Time Video Editor - Unoptimized Baseline</title>
+  <style>
+    :root {
+      --bg: #0a0f1c;
+      --panel: #12192b;
+      --panel-2: #1a2339;
+      --text: #e8eefc;
+      --muted: #9fb1d8;
+      --accent: #6aa7ff;
+      --border: rgba(255,255,255,0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top, #162548 0%, #0a0f1c 55%, #050812 100%);
+      color: var(--text);
+      font-family: Arial, Helvetica, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 14px;
+      height: 100vh;
+      padding: 14px;
+    }
+
+    .panel {
+      background: rgba(18, 25, 43, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 18px 60px rgba(0,0,0,0.35);
+    }
+
+    .sidebar {
+      padding: 16px;
+      overflow: auto;
+    }
+
+    h1 {
+      font-size: 18px;
+      margin: 0 0 8px;
+    }
+
+    p.lead {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .section {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+
+    .section h2 {
+      margin: 0 0 10px;
+      font-size: 14px;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      align-items: center;
+      margin: 8px 0;
+      font-size: 13px;
+    }
+
+    .row span {
+      min-width: 54px;
+      text-align: right;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+
+    input[type="checkbox"] {
+      accent-color: var(--accent);
+      transform: scale(1.05);
+    }
+
+    .buttons {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+
+    button, .file-label {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      color: var(--text);
+      background: linear-gradient(180deg, #28457b, #18294b);
+      font-size: 13px;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    button.secondary {
+      background: linear-gradient(180deg, #2b344a, #1b2230);
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .stats {
+      display: grid;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .stage {
+      position: relative;
+      padding: 10px;
+    }
+
+    .stage-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #000;
+      position: relative;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .overlay {
+      position: absolute;
+      left: 12px;
+      top: 12px;
+      background: rgba(0,0,0,0.45);
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 12px;
+      line-height: 1.5;
+      pointer-events: none;
+    }
+
+    .hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="panel sidebar">
+      <h1>WebGPU Video Editor</h1>
+      <p class="lead">
+        This is an intentionally unoptimized baseline application for real-time video editing.
+        Each effect is processed in an independent rendering pass.
+      </p>
+
+      <div class="section">
+        <h2>Video Source</h2>
+        <div class="buttons">
+          <button id="useDemo">Use Demo Source</button>
+          <button id="useCamera" class="secondary">Use Webcam</button>
+          <label class="file-label">
+            Open Video File
+            <input id="fileInput" type="file" accept="video/*" />
+          </label>
+        </div>
+        <div class="buttons">
+          <button id="playPause">Pause</button>
+          <button id="reset" class="secondary">Reset</button>
+        </div>
+      </div>
+
+      <div class="section">
+        <h2>Effects</h2>
+
+        <div class="row"><label>Brightness</label><span id="brightnessValue">0.00</span></div>
+        <input id="brightness" type="range" min="-1" max="1" step="0.01" value="0" />
+
+        <div class="row"><label>Contrast</label><span id="contrastValue">1.00</span></div>
+        <input id="contrast" type="range" min="0" max="2.5" step="0.01" value="1" />
+
+        <div class="row"><label>Saturation</label><span id="saturationValue">1.00</span></div>
+        <input id="saturation" type="range" min="0" max="2.5" step="0.01" value="1" />
+
+        <div class="row"><label>Exposure</label><span id="exposureValue">0.00</span></div>
+        <input id="exposure" type="range" min="-2" max="2" step="0.01" value="0" />
+
+        <div class="row"><label>Enable Blur</label><span><input id="blurEnabled" type="checkbox" checked /></span></div>
+        <div class="row"><label>Blur Radius</label><span id="blurValue">2.00</span></div>
+        <input id="blur" type="range" min="0" max="6" step="0.01" value="2" />
+
+        <div class="row"><label>Enable Glitch</label><span><input id="glitchEnabled" type="checkbox" checked /></span></div>
+        <div class="row"><label>Glitch Amount</label><span id="glitchValue">0.18</span></div>
+        <input id="glitch" type="range" min="0" max="1" step="0.01" value="0.18" />
+
+        <div class="row"><label>Enable Pixelate</label><span><input id="pixelateEnabled" type="checkbox" checked /></span></div>
+        <div class="row"><label>Pixel Size</label><span id="pixelateValue">6</span></div>
+        <input id="pixelate" type="range" min="1" max="48" step="1" value="6" />
+      </div>
+
+      <div class="section">
+        <h2>Runtime Info</h2>
+        <div class="stats">
+          <div id="fpsLabel">FPS: --</div>
+          <div id="passesLabel">Passes per frame: --</div>
+          <div id="sourceLabel">Source: Demo stream</div>
+          <div id="sizeLabel">Canvas size: --</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel stage">
+      <div class="stage-inner">
+        <canvas id="canvas"></canvas>
+        <div class="overlay">
+          WebGPU real-time video editor<br>
+          Unoptimized baseline: separate effect passes
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <video id="video" class="hidden" playsinline muted loop></video>
+  <canvas id="demoCanvas" class="hidden" width="960" height="540"></canvas>
+
+  <script type="module">
+    const ui = {
+      canvas: document.getElementById("canvas"),
+      video: document.getElementById("video"),
+      demoCanvas: document.getElementById("demoCanvas"),
+
+      useDemo: document.getElementById("useDemo"),
+      useCamera: document.getElementById("useCamera"),
+      playPause: document.getElementById("playPause"),
+      reset: document.getElementById("reset"),
+      fileInput: document.getElementById("fileInput"),
+
+      brightness: document.getElementById("brightness"),
+      contrast: document.getElementById("contrast"),
+      saturation: document.getElementById("saturation"),
+      exposure: document.getElementById("exposure"),
+      blurEnabled: document.getElementById("blurEnabled"),
+      blur: document.getElementById("blur"),
+      glitchEnabled: document.getElementById("glitchEnabled"),
+      glitch: document.getElementById("glitch"),
+      pixelateEnabled: document.getElementById("pixelateEnabled"),
+      pixelate: document.getElementById("pixelate"),
+
+      brightnessValue: document.getElementById("brightnessValue"),
+      contrastValue: document.getElementById("contrastValue"),
+      saturationValue: document.getElementById("saturationValue"),
+      exposureValue: document.getElementById("exposureValue"),
+      blurValue: document.getElementById("blurValue"),
+      glitchValue: document.getElementById("glitchValue"),
+      pixelateValue: document.getElementById("pixelateValue"),
+
+      fpsLabel: document.getElementById("fpsLabel"),
+      passesLabel: document.getElementById("passesLabel"),
+      sourceLabel: document.getElementById("sourceLabel"),
+      sizeLabel: document.getElementById("sizeLabel")
+    };
+
+    function syncLabels() {
+      ui.brightnessValue.textContent = Number(ui.brightness.value).toFixed(2);
+      ui.contrastValue.textContent = Number(ui.contrast.value).toFixed(2);
+      ui.saturationValue.textContent = Number(ui.saturation.value).toFixed(2);
+      ui.exposureValue.textContent = Number(ui.exposure.value).toFixed(2);
+      ui.blurValue.textContent = Number(ui.blur.value).toFixed(2);
+      ui.glitchValue.textContent = Number(ui.glitch.value).toFixed(2);
+      ui.pixelateValue.textContent = Number(ui.pixelate.value).toFixed(0);
+    }
+
+    [
+      ui.brightness, ui.contrast, ui.saturation, ui.exposure,
+      ui.blur, ui.glitch, ui.pixelate
+    ].forEach(el => el.addEventListener("input", syncLabels));
+
+    syncLabels();
+
+    ui.reset.addEventListener("click", () => {
+      ui.brightness.value = "0";
+      ui.contrast.value = "1";
+      ui.saturation.value = "1";
+      ui.exposure.value = "0";
+      ui.blurEnabled.checked = true;
+      ui.blur.value = "2";
+      ui.glitchEnabled.checked = true;
+      ui.glitch.value = "0.18";
+      ui.pixelateEnabled.checked = true;
+      ui.pixelate.value = "6";
+      syncLabels();
+    });
+
+    function resizeCanvasToDisplaySize(canvas) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        return true;
+      }
+      return false;
+    }
+
+    function stopTracks(video) {
+      if (video.srcObject instanceof MediaStream) {
+        video.srcObject.getTracks().forEach(track => track.stop());
+      }
+    }
+
+    async function startDemoStream(video, canvas) {
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width;
+      const h = canvas.height;
+      const start = performance.now();
+
+      function drawDemo() {
+        const t = (performance.now() - start) * 0.001;
+
+        const gradient = ctx.createLinearGradient(0, 0, w, h);
+        gradient.addColorStop(0, "#1b3d8a");
+        gradient.addColorStop(0.5, "#8e2de2");
+        gradient.addColorStop(1, "#ff416c");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, w, h);
+
+        for (let i = 0; i < 20; i++) {
+          const x = ((i * 65) + t * 120) % (w + 120) - 60;
+          const y = h * 0.25 + Math.sin(t * 1.2 + i) * 70 + i * 8;
+          const r = 15 + (i % 4) * 10;
+          ctx.fillStyle = `hsla(${(i * 20 + t * 50) % 360}, 90%, 65%, 0.75)`;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        for (let i = 0; i < 16; i++) {
+          ctx.fillStyle = "rgba(255,255,255,0.08)";
+          ctx.fillRect(
+            ((i * 90) + t * 160) % (w + 140) - 70,
+            0,
+            18,
+            h
+          );
+        }
+
+        ctx.fillStyle = "rgba(255,255,255,0.95)";
+        ctx.font = "bold 64px Arial";
+        ctx.textAlign = "center";
+        ctx.fillText("WEBGPU VIDEO", w * 0.5, h * 0.58);
+
+        ctx.fillStyle = "rgba(0,0,0,0.28)";
+        ctx.fillRect(0, h - 70, w, 70);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "28px Arial";
+        ctx.textAlign = "left";
+        ctx.fillText("Real-time editing baseline demo", 28, h - 24);
+
+        requestAnimationFrame(drawDemo);
+      }
+
+      drawDemo();
+
+      const stream = canvas.captureStream(30);
+      video.srcObject = stream;
+      await video.play();
+    }
+
+    async function startWebcam(video) {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 1280, height: 720, frameRate: 30 },
+        audio: false
+      });
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+    }
+
+    async function startFile(video, file) {
+      const url = URL.createObjectURL(file);
+      video.srcObject = null;
+      video.src = url;
+      video.loop = true;
+      video.muted = true;
+      await video.play();
+    }
+
+    async function main() {
+      if (!navigator.gpu) {
+        alert("This browser does not support WebGPU.");
+        return;
+      }
+
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) {
+        alert("No suitable GPU adapter was found.");
+        return;
+      }
+
+      const device = await adapter.requestDevice();
+      const context = ui.canvas.getContext("webgpu");
+      const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
+
+      function configureContext() {
+        context.configure({
+          device,
+          format: presentationFormat,
+          alphaMode: "opaque"
+        });
+      }
+
+      configureContext();
+
+      const sampler = device.createSampler({
+        magFilter: "linear",
+        minFilter: "linear",
+        mipmapFilter: "linear",
+        addressModeU: "clamp-to-edge",
+        addressModeV: "clamp-to-edge"
+      });
+
+      const fullscreenVertexWGSL = `
+        struct VSOut {
+          @builtin(position) position : vec4<f32>,
+          @location(0) uv : vec2<f32>,
+        };
+
+        @vertex
+        fn vsMain(@builtin(vertex_index) vertexIndex : u32) -> VSOut {
+          var positions = array<vec2<f32>, 3>(
+            vec2<f32>(-1.0, -3.0),
+            vec2<f32>(-1.0,  1.0),
+            vec2<f32>( 3.0,  1.0)
+          );
+
+          var uvs = array<vec2<f32>, 3>(
+            vec2<f32>(0.0, 2.0),
+            vec2<f32>(0.0, 0.0),
+            vec2<f32>(2.0, 0.0)
+          );
+
+          var out : VSOut;
+          out.position = vec4<f32>(positions[vertexIndex], 0.0, 1.0);
+          out.uv = uvs[vertexIndex];
+          return out;
+        }
+      `;
+
+      const videoToTextureWGSL = `
+        struct Params {
+          values0 : vec4<f32>; // brightness, contrast, saturation, exposure
+          values1 : vec4<f32>; // blur, glitch, pixelate, time
+          values2 : vec4<f32>; // width, height, enabledBlur, enabledGlitch
+          values3 : vec4<f32>; // enabledPixelate, pixelSize, dirX, dirY
+        };
+
+        @group(0) @binding(0) var sourceVideo : texture_external;
+        @group(0) @binding(1) var<uniform> params : Params;
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          let color = textureSampleBaseClampToEdge(sourceVideo, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)));
+          return color;
+        }
+      `;
+
+      const brightnessWGSL = `
+        struct Params {
+          values0 : vec4<f32>;
+          values1 : vec4<f32>;
+          values2 : vec4<f32>;
+          values3 : vec4<f32>;
+        };
+
+        @group(0) @binding(0) var inputTex : texture_2d<f32>;
+        @group(0) @binding(1) var inputSampler : sampler;
+        @group(0) @binding(2) var<uniform> params : Params;
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          var color = textureSample(inputTex, inputSampler, uv);
+          color.rgb += vec3<f32>(params.values0.x);
+          return vec4<f32>(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
+        }
+      `;
+
+      const contrastWGSL = `
+        struct Params {
+          values0 : vec4<f32>;
+          values1 : vec4<f32>;
+          values2 : vec4<f32>;
+          values3 : vec4<f32>;
+        };
+
+        @group(0) @binding(0) var inputTex : texture_2d<f32>;
+        @group(0) @binding(1) var inputSampler : sampler;
+        @group(0) @binding(2) var<uniform> params : Params;
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          var color = textureSample(inputTex, inputSampler, uv);
+          color.rgb = (color.rgb - 0.5) * params.values0.y + 0.5;
+          return vec4<f32>(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
+        }
+      `;
+
+      const saturationWGSL = `
+        struct Params {
+          values0 : vec4<f32>;
+          values1 : vec4<f32>;
+          values2 : vec4<f32>;
+          values3 : vec4<f32>;
+        };
+
+        @group(0) @binding(0) var inputTex : texture_2d<f32>;
+        @group(0) @binding(1) var inputSampler : sampler;
+        @group(0) @binding(2) var<uniform> params : Params;
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          var color = textureSample(inputTex, inputSampler, uv);
+          let gray = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+          color.rgb = mix(vec3<f32>(gray), color.rgb, params.values0.z);
+          return vec4<f32>(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
+        }
+      `;
+
+      const exposureWGSL = `
+        struct Params {
+          values0 : vec4<f32>;
+          values1 : vec4<f32>;
+          values2 : vec4<f32>;
+          values3 : vec4<f32>;
+        };
+
+        @group(0) @binding(0) var inputTex : texture_2d<f32>;
+        @group(0) @binding(1) var inputSampler : sampler;
+        @group(0) @binding(2) var<uniform> params : Params;
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          var color = textureSample(inputTex, inputSampler, uv);
+          color.rgb *= exp2(params.values0.w);
+          return vec4<f32>(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), color.a);
+        }
+      `;
+
+      const blurWGSL = `
+        struct Params {
+          values0 : vec4<f32>;
+          values1 : vec4<f32>;
+          values2 : vec4<f32>;
+          values3 : vec4<f32>;
+        };
+
+        @group(0) @binding(0) var inputTex : texture_2d<f32>;
+        @group(0) @binding(1) var inputSampler : sampler;
+        @group(0) @binding(2) var<uniform> params : Params;
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          let width = params.values2.x;
+          let height = params.values2.y;
+          let radius = params.values1.x;
+          let dir = normalize(vec2<f32>(params.values3.z, params.values3.w));
+          let texel = vec2<f32>(1.0 / width, 1.0 / height);
+
+          let offset = dir * texel * radius;
+
+          var color = textureSample(inputTex, inputSampler, uv).rgb * 0.28;
+          color += textureSample(inputTex, inputSampler, uv + offset * 1.0).rgb * 0.24;
+          color += textureSample(inputTex, inputSampler, uv - offset * 1.0).rgb * 0.24;
+          color += textureSample(inputTex, inputSampler, uv + offset * 2.0).rgb * 0.12;
+          color += textureSample(inputTex, inputSampler, uv - offset * 2.0).rgb * 0.12;
+
+          return vec4<f32>(color, 1.0);
+        }
+      `;
+
+      const glitchWGSL = `
+        struct Params {
+          values0 : vec4<f32>;
+          values1 : vec4<f32>;
+          values2 : vec4<f32>;
+          values3 : vec4<f32>;
+        };
+
+        @group(0) @binding(0) var inputTex : texture_2d<f32>;
+        @group(0) @binding(1) var inputSampler : sampler;
+        @group(0) @binding(2) var<uniform> params : Params;
+
+        fn random2(p : vec2<f32>) -> f32 {
+          return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+        }
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          let amount = params.values1.y;
+          let time = params.values1.w;
+
+          let lineMask = step(0.92, fract(uv.y * 18.0 + time * 1.8));
+          let shift = sin(uv.y * 80.0 + time * 12.0) * 0.008 * amount * lineMask;
+
+          let r = textureSample(inputTex, inputSampler, uv + vec2<f32>( shift, 0.0)).r;
+          let g = textureSample(inputTex, inputSampler, uv).g;
+          let b = textureSample(inputTex, inputSampler, uv + vec2<f32>(-shift, 0.0)).b;
+
+          var color = vec3<f32>(r, g, b);
+
+          let noise = random2(uv + vec2<f32>(time, time * 0.5)) - 0.5;
+          color += noise * 0.08 * amount;
+
+          return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        }
+      `;
+
+      const pixelateWGSL = `
+        struct Params {
+          values0 : vec4<f32>;
+          values1 : vec4<f32>;
+          values2 : vec4<f32>;
+          values3 : vec4<f32>;
+        };
+
+        @group(0) @binding(0) var inputTex : texture_2d<f32>;
+        @group(0) @binding(1) var inputSampler : sampler;
+        @group(0) @binding(2) var<uniform> params : Params;
+
+        @fragment
+        fn fsMain(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+          let width = params.values2.x;
+          let height = params.values2.y;
+          let pixelSize = max(1.0, params.values3.y);
+
+          let coord = vec2<f32>(width, height) * uv;
+          let snapped = (floor(coord / pixelSize) * pixelSize + pixelSize * 0.5) / vec2<f32>(width, height);
+          return textureSample(inputTex, inputSampler, snapped);
+        }
+      `;
+
+      function createPipeline(fragmentCode) {
+        return device.createRenderPipeline({
+          layout: "auto",
+          vertex: {
+            module: device.createShaderModule({ code: fullscreenVertexWGSL }),
+            entryPoint: "vsMain"
+          },
+          fragment: {
+            module: device.createShaderModule({ code: fragmentCode }),
+            entryPoint: "fsMain",
+            targets: [{ format: presentationFormat }]
+          },
+          primitive: {
+            topology: "triangle-list"
+          }
+        });
+      }
+
+      const videoPipeline = createPipeline(videoToTextureWGSL);
+      const brightnessPipeline = createPipeline(brightnessWGSL);
+      const contrastPipeline = createPipeline(contrastWGSL);
+      const saturationPipeline = createPipeline(saturationWGSL);
+      const exposurePipeline = createPipeline(exposureWGSL);
+      const blurPipeline = createPipeline(blurWGSL);
+      const glitchPipeline = createPipeline(glitchWGSL);
+      const pixelatePipeline = createPipeline(pixelateWGSL);
+
+      const uniformBuffer = device.createBuffer({
+        size: 16 * 4,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+      });
+
+      function writeParams(time) {
+        const data = new Float32Array(16);
+        data[0] = Number(ui.brightness.value);
+        data[1] = Number(ui.contrast.value);
+        data[2] = Number(ui.saturation.value);
+        data[3] = Number(ui.exposure.value);
+
+        data[4] = Number(ui.blur.value);
+        data[5] = Number(ui.glitch.value);
+        data[6] = Number(ui.pixelate.value);
+        data[7] = time;
+
+        data[8] = ui.canvas.width;
+        data[9] = ui.canvas.height;
+        data[10] = ui.blurEnabled.checked ? 1 : 0;
+        data[11] = ui.glitchEnabled.checked ? 1 : 0;
+
+        data[12] = ui.pixelateEnabled.checked ? 1 : 0;
+        data[13] = Number(ui.pixelate.value);
+        data[14] = 0;
+        data[15] = 0;
+
+        device.queue.writeBuffer(uniformBuffer, 0, data);
+      }
+
+      function createIntermediateTexture() {
+        return device.createTexture({
+          size: [ui.canvas.width, ui.canvas.height],
+          format: presentationFormat,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+        });
+      }
+
+      function renderPassFromVideo(encoder, targetView, externalTexture) {
+        const bindGroup = device.createBindGroup({
+          layout: videoPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: externalTexture },
+            { binding: 1, resource: { buffer: uniformBuffer } }
+          ]
+        });
+
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [{
+            view: targetView,
+            loadOp: "clear",
+            storeOp: "store",
+            clearValue: { r: 0, g: 0, b: 0, a: 1 }
+          }]
+        });
+
+        pass.setPipeline(videoPipeline);
+        pass.setBindGroup(0, bindGroup);
+        pass.draw(3, 1, 0, 0);
+        pass.end();
+      }
+
+      function renderPassFromTexture(encoder, pipeline, sourceView, targetView) {
+        const bindGroup = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: sourceView },
+            { binding: 1, resource: sampler },
+            { binding: 2, resource: { buffer: uniformBuffer } }
+          ]
+        });
+
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [{
+            view: targetView,
+            loadOp: "clear",
+            storeOp: "store",
+            clearValue: { r: 0, g: 0, b: 0, a: 1 }
+          }]
+        });
+
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bindGroup);
+        pass.draw(3, 1, 0, 0);
+        pass.end();
+      }
+
+      async function useDemo() {
+        stopTracks(ui.video);
+        ui.video.pause();
+        await startDemoStream(ui.video, ui.demoCanvas);
+        ui.sourceLabel.textContent = "Source: Demo stream";
+      }
+
+      async function useWebcamSource() {
+        stopTracks(ui.video);
+        ui.video.pause();
+        await startWebcam(ui.video);
+        ui.sourceLabel.textContent = "Source: Webcam";
+      }
+
+      async function useFileSource(file) {
+        stopTracks(ui.video);
+        ui.video.pause();
+        await startFile(ui.video, file);
+        ui.sourceLabel.textContent = `Source: ${file.name}`;
+      }
+
+      ui.useDemo.addEventListener("click", async () => {
+        try {
+          await useDemo();
+        } catch (e) {
+          alert(e.message);
+        }
+      });
+
+      ui.useCamera.addEventListener("click", async () => {
+        try {
+          await useWebcamSource();
+        } catch (e) {
+          alert("Failed to open webcam: " + e.message);
+        }
+      });
+
+      ui.fileInput.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          await useFileSource(file);
+        } catch (err) {
+          alert(err.message);
+        }
+      });
+
+      ui.playPause.addEventListener("click", async () => {
+        if (ui.video.paused) {
+          await ui.video.play();
+          ui.playPause.textContent = "Pause";
+        } else {
+          ui.video.pause();
+          ui.playPause.textContent = "Play";
+        }
+      });
+
+      await useDemo();
+
+      let frameCounter = 0;
+      let frameStart = performance.now();
+
+      function updateFPS() {
+        frameCounter++;
+        const now = performance.now();
+        if (now - frameStart > 500) {
+          const fps = frameCounter * 1000 / (now - frameStart);
+          ui.fpsLabel.textContent = `FPS: ${fps.toFixed(1)}`;
+          frameCounter = 0;
+          frameStart = now;
+        }
+      }
+
+      function render(timeMs) {
+        if (resizeCanvasToDisplaySize(ui.canvas)) {
+          configureContext();
+        }
+
+        ui.sizeLabel.textContent = `Canvas size: ${ui.canvas.width} x ${ui.canvas.height}`;
+
+        if (ui.video.readyState < 2) {
+          requestAnimationFrame(render);
+          return;
+        }
+
+        const time = timeMs * 0.001;
+        writeParams(time);
+
+        const encoder = device.createCommandEncoder();
+
+        let passCount = 0;
+        const externalTexture = device.importExternalTexture({ source: ui.video });
+
+        // This baseline version intentionally creates new intermediate textures
+        // for each effect pass, which is expensive and not optimized.
+        let texA = createIntermediateTexture();
+        let viewA = texA.createView();
+
+        renderPassFromVideo(encoder, viewA, externalTexture);
+        passCount++;
+
+        let texB = createIntermediateTexture();
+        let viewB = texB.createView();
+        renderPassFromTexture(encoder, brightnessPipeline, viewA, viewB);
+        passCount++;
+
+        texA = createIntermediateTexture();
+        viewA = texA.createView();
+        renderPassFromTexture(encoder, contrastPipeline, viewB, viewA);
+        passCount++;
+
+        texB = createIntermediateTexture();
+        viewB = texB.createView();
+        renderPassFromTexture(encoder, saturationPipeline, viewA, viewB);
+        passCount++;
+
+        texA = createIntermediateTexture();
+        viewA = texA.createView();
+        renderPassFromTexture(encoder, exposurePipeline, viewB, viewA);
+        passCount++;
+
+        if (ui.blurEnabled.checked && Number(ui.blur.value) > 0.01) {
+          const horizontalData = new Float32Array(16);
+          horizontalData[0] = Number(ui.brightness.value);
+          horizontalData[1] = Number(ui.contrast.value);
+          horizontalData[2] = Number(ui.saturation.value);
+          horizontalData[3] = Number(ui.exposure.value);
+          horizontalData[4] = Number(ui.blur.value);
+          horizontalData[5] = Number(ui.glitch.value);
+          horizontalData[6] = Number(ui.pixelate.value);
+          horizontalData[7] = time;
+          horizontalData[8] = ui.canvas.width;
+          horizontalData[9] = ui.canvas.height;
+          horizontalData[10] = 1;
+          horizontalData[11] = ui.glitchEnabled.checked ? 1 : 0;
+          horizontalData[12] = ui.pixelateEnabled.checked ? 1 : 0;
+          horizontalData[13] = Number(ui.pixelate.value);
+          horizontalData[14] = 1;
+          horizontalData[15] = 0;
+          device.queue.writeBuffer(uniformBuffer, 0, horizontalData);
+
+          texB = createIntermediateTexture();
+          viewB = texB.createView();
+          renderPassFromTexture(encoder, blurPipeline, viewA, viewB);
+          passCount++;
+
+          const verticalData = new Float32Array(horizontalData);
+          verticalData[14] = 0;
+          verticalData[15] = 1;
+          device.queue.writeBuffer(uniformBuffer, 0, verticalData);
+
+          texA = createIntermediateTexture();
+          viewA = texA.createView();
+          renderPassFromTexture(encoder, blurPipeline, viewB, viewA);
+          passCount++;
+
+          writeParams(time);
+        }
+
+        if (ui.glitchEnabled.checked && Number(ui.glitch.value) > 0.001) {
+          texB = createIntermediateTexture();
+          viewB = texB.createView();
+          renderPassFromTexture(encoder, glitchPipeline, viewA, viewB);
+          viewA = viewB;
+          passCount++;
+        }
+
+        const screenView = context.getCurrentTexture().createView();
+
+        if (ui.pixelateEnabled.checked) {
+          renderPassFromTexture(encoder, pixelatePipeline, viewA, screenView);
+          passCount++;
+        } else {
+          renderPassFromTexture(encoder, brightnessPipeline, viewA, screenView);
+          passCount++;
+        }
+
+        device.queue.submit([encoder.finish()]);
+
+        ui.passesLabel.textContent = `Passes per frame: ${passCount}`;
+
+        updateFPS();
+        requestAnimationFrame(render);
+      }
+
+      requestAnimationFrame(render);
+      window.addEventListener("resize", () => {
+        resizeCanvasToDisplaySize(ui.canvas);
+        configureContext();
+      });
+    }
+
+    main().catch(err => {
+      console.error(err);
+      alert("Application failed to start: " + err.message);
+    });
+  </script>
+</body>
+</html>

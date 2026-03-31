@@ -1,12 +1,12 @@
 # WebGPU WPA Reproduction Project
-
-这是一个**可复现、可离线运行**的代码项目，用来复现论文第五章提出的核心思路：
+这是一个基于检索增强生成的代码优化项目
 
 - `module_inference/`：根据源代码与可观测性能数据生成 **POG（Performance Optimization Guidance）**
 - `detection_module_rule_based/`：从知识库中检索与当前瓶颈最相关的优化案例
 - `detection_module_LLM_based/`：根据 POG + 检索结果生成最终优化后的代码
 
-> 说明：论文中的完整系统采用多模态 RAG、领域知识库、在线推理模型等方法；本项目为了保证**你拿到后可以直接运行复现**，默认使用**可解释的规则 + TF-IDF 检索 + 可替换的 Mock LLM 优化器**。接口已经留好，后续你可以替换成 DeepSeek / Qwen / OpenAI API。
+> 说明：论文中的完整系统采用多模态 RAG、领域知识库、在线推理模型等方法；本项目默认使用**可解释的规则 + TF-IDF 检索 + 可替换的 LLM 优化器**。
+   接口采用动态替换的，后续可以替换成 DeepSeek / Qwen / OpenAI API。
 
 ## 目录结构
 
@@ -24,7 +24,6 @@ src/
 └── pipeline.py
 ```
 
-## 对应论文第五章的映射
 
 ### 1. 离线阶段：知识库构建
 
@@ -114,18 +113,3 @@ optimize(source_code: str, pog_items: List[POGItem], cases: List[RetrievedCase])
 - 高频 `mapAsync` -> 减少读回，改双缓冲/延迟读取
 - CPU 高 / GPU 低 -> 合并命令与资源复用
 
-## 设计取舍
-
-为了保证离线可跑、可复现，本项目没有直接依赖浏览器、Selenium、向量数据库服务或闭源模型，而是把论文里的方法做了一个**最小可运行原型**：
-
-- 保留 **WPA 的三段式结构**
-- 保留 **POG 作为中间语义桥梁**
-- 保留 **Top-K 知识检索**
-- 保留 **最终代码生成模块**
-- 用本地可执行实现替代外部依赖
-
-如果你后面要把它写进论文附录或实验代码，我建议下一步补三个东西：
-
-1. Chroma / FAISS 向量检索
-2. 真实 WebGPU 日志解析器
-3. 真实 LLM 代码重写器

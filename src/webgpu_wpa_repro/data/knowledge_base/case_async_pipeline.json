@@ -1,16 +1,364 @@
-{
-  "case_id": "case_async_pipeline",
-  "title": "Use async pipeline creation for better startup latency",
-  "tags": "pipeline async startup latency compile",
-  "symptoms": [
-    "createComputePipeline blocks initialization",
-    "slow first token or first frame",
-    "pipeline compilation dominates startup latency"
-  ],
-  "pog": [
-    "replace createComputePipeline with createComputePipelineAsync",
-    "prewarm pipelines during initialization"
-  ],
-  "before_code": "const pipeline = device.createComputePipeline(desc);",
-  "after_code": "const pipeline = await device.createComputePipelineAsync(desc);"
-}
+[
+  {
+    "case_id": "case_async_pipeline",
+    "title": "Use async pipeline creation for better startup latency",
+    "tags": "pipeline async startup latency compile",
+    "symptoms": [
+      "createComputePipeline blocks initialization",
+      "slow first token or first frame",
+      "pipeline compilation dominates startup latency"
+    ],
+    "pog": [
+      "replace createComputePipeline with createComputePipelineAsync",
+      "prewarm pipelines during initialization"
+    ],
+    "before_code": "function initPipeline(device, shaderModule) {\n  const pipeline = device.createComputePipeline({\n    layout: 'auto',\n    compute: {\n      module: shaderModule,\n      entryPoint: 'main'\n    }\n  });\n\n  const bindGroupLayout = pipeline.getBindGroupLayout(0);\n\n  const bindGroup = device.createBindGroup({\n    layout: bindGroupLayout,\n    entries: []\n  });\n\n  return { pipeline, bindGroup };\n}",
+    "after_code": "async function initPipeline(device, shaderModule) {\n  const pipeline = await device.createComputePipelineAsync({\n    layout: 'auto',\n    compute: {\n      module: shaderModule,\n      entryPoint: 'main'\n    }\n  });\n\n  const bindGroupLayout = pipeline.getBindGroupLayout(0);\n\n  const bindGroup = device.createBindGroup({\n    layout: bindGroupLayout,\n    entries: []\n  });\n\n  return { pipeline, bindGroup };\n}"
+  },
+  
+  {
+    "case_id": "case_buffer_reuse",
+    "title": "Reuse GPU buffers instead of recreating them every frame",
+    "tags": "buffer reuse allocation memory",
+    "symptoms": [
+      "frequent GPUBuffer creation",
+      "memory allocation spikes",
+      "frame time instability"
+    ],
+    "pog": [
+      "reuse buffers across frames",
+      "avoid per-frame GPUBuffer creation"
+    ],
+    "before_code": "function updateData(device, data) {\n  const buffer = device.createBuffer({\n    size: data.byteLength,\n    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST\n  });\n\n  device.queue.writeBuffer(buffer, 0, data);\n\n  return buffer;\n}",
+    "after_code": "let sharedBuffer = null;\n\nfunction updateData(device, data) {\n  if (!sharedBuffer) {\n    sharedBuffer = device.createBuffer({\n      size: data.byteLength,\n      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST\n    });\n  }\n\n  device.queue.writeBuffer(sharedBuffer, 0, data);\n\n  return sharedBuffer;\n}"
+  },
+  
+  {
+    "case_id": "case_bindgroup_cache",
+    "title": "Cache bind groups instead of recreating each dispatch",
+    "tags": "bindgroup cache allocation",
+    "symptoms": [
+      "bind group created inside render loop",
+      "high CPU overhead",
+      "redundant descriptor allocations"
+    ],
+    "pog": [
+      "cache bind groups",
+      "reuse descriptor objects"
+    ],
+    "before_code": "function dispatch(device, pipeline, buffer) {\n  const bindGroup = device.createBindGroup({\n    layout: pipeline.getBindGroupLayout(0),\n    entries: [{\n      binding: 0,\n      resource: { buffer }\n    }]\n  });\n\n  const encoder = device.createCommandEncoder();\n  const pass = encoder.beginComputePass();\n\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, bindGroup);\n  pass.dispatchWorkgroups(256);\n\n  pass.end();\n  device.queue.submit([encoder.finish()]);\n}",
+    "after_code": "let cachedBindGroup = null;\n\nfunction dispatch(device, pipeline, buffer) {\n  if (!cachedBindGroup) {\n    cachedBindGroup = device.createBindGroup({\n      layout: pipeline.getBindGroupLayout(0),\n      entries: [{\n        binding: 0,\n        resource: { buffer }\n      }]\n    });\n  }\n\n  const encoder = device.createCommandEncoder();\n  const pass = encoder.beginComputePass();\n\n  pass.setPipeline(pipeline);\n  pass.setBindGroup(0, cachedBindGroup);\n  pass.dispatchWorkgroups(256);\n\n  pass.end();\n  device.queue.submit([encoder.finish()]);\n}"
+  },
+  
+  {
+    "case_id": "case_batch_writebuffer",
+    "title": "Batch multiple writeBuffer operations",
+    "tags": "queue writebuffer batching transfer",
+    "symptoms": [
+      "many queue.writeBuffer calls",
+      "CPU overhead high",
+      "small transfer operations"
+    ],
+    "pog": [
+      "merge writes into single writeBuffer",
+      "use staging array"
+    ],
+    "before_code": "device.queue.writeBuffer(buffer, 0, part1);\ndevice.queue.writeBuffer(buffer, 1024, part2);\ndevice.queue.writeBuffer(buffer, 2048, part3);",
+    "after_code": "const merged = new Uint8Array(part1.length + part2.length + part3.length);\nmerged.set(part1, 0);\nmerged.set(part2, part1.length);\nmerged.set(part3, part1.length + part2.length);\n\ndevice.queue.writeBuffer(buffer, 0, merged);"
+  },
+  
+  {
+    "case_id": "case_workgroup_size",
+    "title": "Tune workgroup size for GPU occupancy",
+    "tags": "dispatch workgroup occupancy",
+    "symptoms": [
+      "dispatchWorkgroups inefficient",
+      "low GPU utilization",
+      "kernel under-utilization"
+    ],
+    "pog": [
+      "increase workgroup size",
+      "match hardware wave size"
+    ],
+    "before_code": "pass.dispatchWorkgroups(dataSize);",
+    "after_code": "const WORKGROUP_SIZE = 64;\nconst groups = Math.ceil(dataSize / WORKGROUP_SIZE);\n\npass.dispatchWorkgroups(groups);"
+  },
+  
+  {
+    "case_id": "case_texture_reuse",
+    "title": "Reuse GPU textures for frame processing",
+    "tags": "texture reuse allocation",
+    "symptoms": [
+      "texture created each frame",
+      "GPU memory churn",
+      "unstable frame time"
+    ],
+    "pog": [
+      "reuse textures",
+      "allocate once"
+    ],
+    "before_code": "function processFrame(device, width, height) {\n  const texture = device.createTexture({\n    size: [width, height],\n    format: 'rgba8unorm',\n    usage: GPUTextureUsage.STORAGE_BINDING\n  });\n\n  return texture;\n}",
+    "after_code": "let sharedTexture = null;\n\nfunction processFrame(device, width, height) {\n  if (!sharedTexture) {\n    sharedTexture = device.createTexture({\n      size: [width, height],\n      format: 'rgba8unorm',\n      usage: GPUTextureUsage.STORAGE_BINDING\n    });\n  }\n\n  return sharedTexture;\n}"
+  },
+  
+  {
+    "case_id": "case_command_encoder_reuse",
+    "title": "Reuse command encoder logic per frame",
+    "tags": "encoder reuse commandbuffer",
+    "symptoms": [
+      "encoder creation overhead",
+      "complex frame loop"
+    ],
+    "pog": [
+      "centralize encoder creation",
+      "reuse frame submission structure"
+    ],
+    "before_code": "function frame(device, pipeline) {\n  const encoder = device.createCommandEncoder();\n  const pass = encoder.beginComputePass();\n\n  pass.setPipeline(pipeline);\n  pass.dispatchWorkgroups(256);\n\n  pass.end();\n  device.queue.submit([encoder.finish()]);\n}",
+    "after_code": "function frame(device, pipeline) {\n  const encoder = device.createCommandEncoder();\n\n  const computePass = encoder.beginComputePass();\n  computePass.setPipeline(pipeline);\n  computePass.dispatchWorkgroups(256);\n  computePass.end();\n\n  const commandBuffer = encoder.finish();\n  device.queue.submit([commandBuffer]);\n}"
+  },
+  
+  {
+    "case_id": "case_mapasync_batch",
+    "title": "Avoid frequent mapAsync calls",
+    "tags": "buffer mapasync readback",
+    "symptoms": [
+      "frequent GPU readback",
+      "mapAsync stalls CPU"
+    ],
+    "pog": [
+      "batch readbacks",
+      "reduce mapAsync frequency"
+    ],
+    "before_code": "await buffer.mapAsync(GPUMapMode.READ);\nconst data = buffer.getMappedRange();\nprocess(data);\nbuffer.unmap();",
+    "after_code": "if (frameIndex % 10 === 0) {\n  await buffer.mapAsync(GPUMapMode.READ);\n  const data = buffer.getMappedRange();\n  process(data);\n  buffer.unmap();\n}"
+  },
+  
+  {
+    "case_id": "case_pipeline_cache",
+    "title": "Cache pipelines for different shaders",
+    "tags": "pipeline cache shader",
+    "symptoms": [
+      "pipeline compiled repeatedly",
+      "shader switch slow"
+    ],
+    "pog": [
+      "cache pipelines by shader id"
+    ],
+    "before_code": "function getPipeline(device, shaderModule) {\n  return device.createComputePipeline({\n    layout: 'auto',\n    compute: { module: shaderModule, entryPoint: 'main' }\n  });\n}",
+    "after_code": "const pipelineCache = new Map();\n\nfunction getPipeline(device, shaderModule, key) {\n  if (!pipelineCache.has(key)) {\n    const pipeline = device.createComputePipeline({\n      layout: 'auto',\n      compute: { module: shaderModule, entryPoint: 'main' }\n    });\n    pipelineCache.set(key, pipeline);\n  }\n\n  return pipelineCache.get(key);\n}"
+  },
+  
+  {
+    "case_id": "case_uniform_buffer_update",
+    "title": "Update uniform buffer instead of recreating",
+    "tags": "uniform buffer update",
+    "symptoms": [
+      "uniform buffer recreated each frame"
+    ],
+    "pog": [
+      "reuse uniform buffer",
+      "update using writeBuffer"
+    ],
+    "before_code": "const uniformBuffer = device.createBuffer({\n  size: 64,\n  usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST\n});",
+    "after_code": "device.queue.writeBuffer(uniformBuffer, 0, uniformData);"
+  },
+  
+  {
+    "case_id": "case_dispatch_indirect",
+    "title": "Use dispatchIndirect for dynamic workloads",
+    "tags": "dispatch indirect workload",
+    "symptoms": [
+      "CPU computing dispatch size",
+      "dynamic workloads"
+    ],
+    "pog": [
+      "use dispatchIndirect"
+    ],
+    "before_code": "pass.dispatchWorkgroups(numGroups);",
+    "after_code": "pass.dispatchWorkgroupsIndirect(indirectBuffer, 0);"
+  },
+  
+  {
+    "case_id": "case_staging_buffer",
+    "title": "Use staging buffers for large uploads",
+    "tags": "staging buffer upload",
+    "symptoms": [
+      "large data uploads slow",
+      "queue stalls"
+    ],
+    "pog": [
+      "use staging buffer copy"
+    ],
+    "before_code": "device.queue.writeBuffer(targetBuffer, 0, bigData);",
+    "after_code": "const encoder = device.createCommandEncoder();\nencoder.copyBufferToBuffer(stagingBuffer, 0, targetBuffer, 0, bigData.byteLength);\ndevice.queue.submit([encoder.finish()]);"
+  },
+  
+  {
+    "case_id": "case_texture_format",
+    "title": "Use optimal texture format",
+    "tags": "texture format bandwidth",
+    "symptoms": [
+      "high memory bandwidth"
+    ],
+    "pog": [
+      "use rgba8unorm instead of rgba32float"
+    ],
+    "before_code": "format: 'rgba32float'",
+    "after_code": "format: 'rgba8unorm'"
+  },
+  
+  {
+    "case_id": "case_bindgroup_layout_reuse",
+    "title": "Reuse bind group layouts",
+    "tags": "bindgroup layout cache",
+    "symptoms": [
+      "layout recreated"
+    ],
+    "pog": [
+      "cache layouts"
+    ],
+    "before_code": "device.createBindGroupLayout({...})",
+    "after_code": "layoutCache.get(key)"
+  },
+  
+  {
+    "case_id": "case_command_batch_submit",
+    "title": "Batch command submissions",
+    "tags": "queue submit batching",
+    "symptoms": [
+      "many queue.submit calls"
+    ],
+    "pog": [
+      "merge command buffers"
+    ],
+    "before_code": "device.queue.submit([cmd1]);\ndevice.queue.submit([cmd2]);",
+    "after_code": "device.queue.submit([cmd1, cmd2]);"
+  },
+  
+  {
+    "case_id": "case_shared_shader_module",
+    "title": "Reuse shader modules",
+    "tags": "shader reuse compile",
+    "symptoms": [
+      "shader compiled multiple times"
+    ],
+    "pog": [
+      "cache shader modules"
+    ],
+    "before_code": "device.createShaderModule({ code });",
+    "after_code": "shaderCache.get(hash);"
+  },
+  
+  {
+    "case_id": "case_bindgroup_dynamic_offset",
+    "title": "Use dynamic offsets",
+    "tags": "bindgroup offset",
+    "symptoms": [
+      "multiple bind groups"
+    ],
+    "pog": [
+      "use dynamic offsets"
+    ],
+    "before_code": "pass.setBindGroup(0, groupA);\npass.setBindGroup(0, groupB);",
+    "after_code": "pass.setBindGroup(0, group, [offset]);"
+  },
+  
+  {
+    "case_id": "case_compute_pass_merge",
+    "title": "Merge compute passes",
+    "tags": "pass merge",
+    "symptoms": [
+      "many compute passes"
+    ],
+    "pog": [
+      "merge passes"
+    ],
+    "before_code": "pass1.dispatchWorkgroups(128);\npass2.dispatchWorkgroups(128);",
+    "after_code": "pass.dispatchWorkgroups(256);"
+  },
+  
+  {
+    "case_id": "case_texture_atlas",
+    "title": "Use texture atlas",
+    "tags": "texture atlas batching",
+    "symptoms": [
+      "many small textures"
+    ],
+    "pog": [
+      "merge textures"
+    ],
+    "before_code": "createTexture(img1);\ncreateTexture(img2);",
+    "after_code": "createTexture(textureAtlas);"
+  },
+  
+  {
+    "case_id": "case_memory_alignment",
+    "title": "Align buffers to 256 bytes",
+    "tags": "alignment buffer",
+    "symptoms": [
+      "validation errors",
+      "poor performance"
+    ],
+    "pog": [
+      "align buffer sizes"
+    ],
+    "before_code": "size: 300",
+    "after_code": "size: 512"
+  },
+  
+  {
+    "case_id": "case_prefetch_pipeline",
+    "title": "Precompile pipelines during loading",
+    "tags": "pipeline prewarm",
+    "symptoms": [
+      "first frame stutter"
+    ],
+    "pog": [
+      "compile pipelines in init phase"
+    ],
+    "before_code": "init(); render();",
+    "after_code": "await compilePipelines(); init(); render();"
+  },
+  
+  {
+    "case_id": "case_queue_on_submitted_work_done",
+    "title": "Use onSubmittedWorkDone for sync",
+    "tags": "queue sync",
+    "symptoms": [
+      "manual sync logic"
+    ],
+    "pog": [
+      "use GPUQueue.onSubmittedWorkDone"
+    ],
+    "before_code": "setTimeout(checkStatus, 16);",
+    "after_code": "await device.queue.onSubmittedWorkDone();"
+  },
+  
+  {
+    "case_id": "case_dispatch_split",
+    "title": "Split oversized dispatch",
+    "tags": "dispatch workload",
+    "symptoms": [
+      "large dispatch stalls GPU"
+    ],
+    "pog": [
+      "split dispatch"
+    ],
+    "before_code": "pass.dispatchWorkgroups(100000);",
+    "after_code": "for(let i=0;i<100000;i+=4096){pass.dispatchWorkgroups(4096);}"
+  },
+  
+  {
+    "case_id": "case_shared_memory_usage",
+    "title": "Use workgroup shared memory",
+    "tags": "shared memory optimization",
+    "symptoms": [
+      "global memory heavy"
+    ],
+    "pog": [
+      "use workgroup memory"
+    ],
+    "before_code": "let v = buffer[index];",
+    "after_code": "var<workgroup> tile[64];"
+  }
+  ]

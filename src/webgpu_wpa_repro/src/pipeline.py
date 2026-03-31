@@ -7,7 +7,7 @@ from src.common.io_utils import read_json, read_text, write_json, write_text
 from src.common.models import PerformanceSnapshot, to_pretty_json
 from src.module_inference.pog_generator import POGGenerator
 from src.detection_module_rule_based.retriever import KnowledgeRetriever
-from src.detection_module_LLM_based.code_generator import MockLLMOptimizer
+from src.detection_module_LLM_based.code_generator import RealLLMOptimizer
 
 
 def main() -> None:
@@ -28,7 +28,10 @@ def main() -> None:
     retriever = KnowledgeRetriever(args.kb)
     cases = retriever.retrieve(pog_items, top_k=args.top_k)
 
-    optimizer = MockLLMOptimizer()
+    optimizer = RealLLMOptimizer(
+    api_key="你的key",
+    base_url="https://api.openai.com/v1"   # 需替换 
+)
     result = optimizer.optimize(source_code, pog_items, cases)
 
     out_dir = Path(args.out_dir)
@@ -39,12 +42,12 @@ def main() -> None:
     write_text(out_dir / 'optimized.js', result.optimized_code)
 
     print('=== POG ===')
-    print(to_pretty_json([item.__dict__ for item in pog_items]))
+    # print(to_pretty_json([item.__dict__ for item in pog_items]))
     print('\n=== Retrieved cases ===')
-    print(to_pretty_json([case.__dict__ for case in cases]))
-    print('\n=== Generated summary ===')
-    print(to_pretty_json(result.__dict__))
-    print(f'\nOptimized code written to: {out_dir / "optimized.js"}')
+    # print(to_pretty_json([case.__dict__ for case in cases]))
+    # print('\n=== Generated summary ===')
+    # print(to_pretty_json(result.__dict__))
+    # print(f'\nOptimized code written to: {out_dir / "optimized.js"}')
 
 
 if __name__ == '__main__':

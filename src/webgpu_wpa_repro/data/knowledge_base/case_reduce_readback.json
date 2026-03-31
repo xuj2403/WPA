@@ -1,16 +1,206 @@
-{
-  "case_id": "case_reduce_readback",
-  "title": "Reduce frequent mapAsync readback",
-  "tags": "mapAsync readback sync delay double buffer",
-  "symptoms": [
-    "frequent GPU to CPU readback",
-    "synchronization delay due to mapAsync",
-    "GPU idle during CPU waiting"
-  ],
-  "pog": [
-    "reduce readback frequency",
-    "use double buffering or delayed reads"
-  ],
-  "before_code": "await stagingBuffer.mapAsync(GPUMapMode.READ);",
-  "after_code": "read back once every N frames using double buffering."
-}
+[
+  {
+    "case_id": "case_reduce_readback_periodic_sampling",
+    "title": "Reduce readback frequency by sampling GPU results periodically instead of every frame",
+    "tags": "readback reduce frequency mapAsync periodic sampling profiling",
+    "symptoms": [
+      "GPU result buffer is read back every frame",
+      "frame pacing becomes unstable because CPU waits on frequent readbacks",
+      "profiling or statistics collection adds visible runtime overhead"
+    ],
+    "pog": [
+      "do not read back every frame if the result is only used for diagnostics or monitoring",
+      "sample GPU results every N frames instead of continuously",
+      "cache the last valid CPU-visible value between readbacks"
+    ],
+    "before_code": "async function updateGpuStats(device, statsReadbackBuffer, profilerState) {\n  await statsReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = statsReadbackBuffer.getMappedRange();\n  const stats = new Uint32Array(mapped.slice(0));\n\n  profilerState.lastDispatchCount = stats[0];\n  profilerState.lastActiveTiles = stats[1];\n  profilerState.lastVisibleClusters = stats[2];\n\n  statsReadbackBuffer.unmap();\n\n  profilerState.history.push({\n    dispatchCount: profilerState.lastDispatchCount,\n    activeTiles: profilerState.lastActiveTiles,\n    visibleClusters: profilerState.lastVisibleClusters\n  });\n}\n\nasync function frame(device, statsReadbackBuffer, profilerState) {\n  await updateGpuStats(device, statsReadbackBuffer, profilerState);\n  renderOverlay(profilerState);\n}",
+    "after_code": "async function updateGpuStats(device, statsReadbackBuffer, profilerState, frameIndex) {\n  const SAMPLE_INTERVAL = 30;\n\n  if ((frameIndex % SAMPLE_INTERVAL) !== 0) {\n    profilerState.history.push({\n      dispatchCount: profilerState.lastDispatchCount,\n      activeTiles: profilerState.lastActiveTiles,\n      visibleClusters: profilerState.lastVisibleClusters\n    });\n    return;\n  }\n\n  await statsReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = statsReadbackBuffer.getMappedRange();\n  const stats = new Uint32Array(mapped.slice(0));\n\n  profilerState.lastDispatchCount = stats[0];\n  profilerState.lastActiveTiles = stats[1];\n  profilerState.lastVisibleClusters = stats[2];\n\n  statsReadbackBuffer.unmap();\n\n  profilerState.history.push({\n    dispatchCount: profilerState.lastDispatchCount,\n    activeTiles: profilerState.lastActiveTiles,\n    visibleClusters: profilerState.lastVisibleClusters\n  });\n}\n\nasync function frame(device, statsReadbackBuffer, profilerState, frameIndex) {\n  await updateGpuStats(device, statsReadbackBuffer, profilerState, frameIndex);\n  renderOverlay(profilerState);\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_threshold_trigger",
+    "title": "Read back GPU counters only when a threshold condition or debug trigger is enabled",
+    "tags": "readback conditional threshold debug trigger counters",
+    "symptoms": [
+      "readback is used for debugging but remains enabled during normal execution",
+      "CPU cost is spent reading counters that are rarely needed",
+      "performance drops when validation dashboards are open"
+    ],
+    "pog": [
+      "guard readback behind an explicit debug or anomaly trigger",
+      "avoid mapAsync and buffer reads unless the data is required",
+      "reuse the last sampled values when no trigger is active"
+    ],
+    "before_code": "async function collectOcclusionStats(renderer) {\n  const { device, occlusionReadbackBuffer, debugState } = renderer;\n\n  await occlusionReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = occlusionReadbackBuffer.getMappedRange();\n  const values = new Uint32Array(mapped.slice(0));\n\n  debugState.visibleObjects = values[0];\n  debugState.occludedObjects = values[1];\n  debugState.largeOccluders = values[2];\n\n  occlusionReadbackBuffer.unmap();\n}\n\nasync function updateRenderer(renderer) {\n  await collectOcclusionStats(renderer);\n  drawScene(renderer);\n  drawDebugPanel(renderer.debugState);\n}",
+    "after_code": "async function collectOcclusionStats(renderer) {\n  const { occlusionReadbackBuffer, debugState } = renderer;\n\n  await occlusionReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = occlusionReadbackBuffer.getMappedRange();\n  const values = new Uint32Array(mapped.slice(0));\n\n  debugState.visibleObjects = values[0];\n  debugState.occludedObjects = values[1];\n  debugState.largeOccluders = values[2];\n\n  occlusionReadbackBuffer.unmap();\n}\n\nasync function updateRenderer(renderer) {\n  const shouldReadback = renderer.debugState.enableOcclusionPanel || renderer.metrics.lastGpuCullOverflow > 0;\n\n  if (shouldReadback) {\n    await collectOcclusionStats(renderer);\n  }\n\n  drawScene(renderer);\n  drawDebugPanel(renderer.debugState);\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_gpu_side_reduction",
+    "title": "Reduce readback volume by performing aggregation on GPU before copying results to a readback buffer",
+    "tags": "readback reduction aggregation compute counters summary",
+    "symptoms": [
+      "large buffers are copied back to CPU just to compute simple summary metrics",
+      "readback bandwidth is much larger than the actual information needed",
+      "CPU spends time post-processing GPU data that could be reduced on GPU"
+    ],
+    "pog": [
+      "run a reduction compute pass on GPU before readback",
+      "copy only compact summary values instead of full raw result buffers",
+      "separate diagnostic summaries from full offline dumps"
+    ],
+    "before_code": "async function readbackHistogram(device, histogramReadbackBuffer) {\n  await histogramReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = histogramReadbackBuffer.getMappedRange();\n  const bins = new Uint32Array(mapped.slice(0));\n\n  let maxValue = 0;\n  let sum = 0;\n  for (let i = 0; i < bins.length; i++) {\n    maxValue = Math.max(maxValue, bins[i]);\n    sum += bins[i];\n  }\n\n  histogramReadbackBuffer.unmap();\n  return { maxValue, sum };\n}\n\nfunction dispatchHistogramPass(device, encoder, histogramPipeline, histogramBindGroup) {\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(histogramPipeline);\n  pass.setBindGroup(0, histogramBindGroup);\n  pass.dispatchWorkgroups(256);\n  pass.end();\n}",
+    "after_code": "function dispatchHistogramPass(device, encoder, histogramPipeline, histogramBindGroup) {\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(histogramPipeline);\n  pass.setBindGroup(0, histogramBindGroup);\n  pass.dispatchWorkgroups(256);\n  pass.end();\n}\n\nfunction dispatchHistogramReduction(device, encoder, reductionPipeline, reductionBindGroup) {\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(reductionPipeline);\n  pass.setBindGroup(0, reductionBindGroup);\n  pass.dispatchWorkgroups(1);\n  pass.end();\n}\n\nasync function readbackHistogramSummary(device, summaryReadbackBuffer) {\n  await summaryReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = summaryReadbackBuffer.getMappedRange();\n  const summary = new Uint32Array(mapped.slice(0));\n\n  const result = {\n    maxValue: summary[0],\n    sum: summary[1]\n  };\n\n  summaryReadbackBuffer.unmap();\n  return result;\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_partial_region",
+    "title": "Read back only a compact region instead of the full result buffer",
+    "tags": "readback partial region subset compact results",
+    "symptoms": [
+      "application reads back a large output buffer but uses only a small prefix or summary region",
+      "copy and map costs are higher than necessary",
+      "debug tools request only a subset of GPU results"
+    ],
+    "pog": [
+      "copy only the required subrange into the MAP_READ buffer",
+      "use a dedicated small readback buffer for compact result windows",
+      "avoid mapping large result buffers when only a few bytes are needed"
+    ],
+    "before_code": "function encodeReadback(encoder, fullResultBuffer, readbackBuffer) {\n  encoder.copyBufferToBuffer(\n    fullResultBuffer,\n    0,\n    readbackBuffer,\n    0,\n    1024 * 1024\n  );\n}\n\nasync function fetchTopK(readbackBuffer) {\n  await readbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = readbackBuffer.getMappedRange();\n  const scores = new Float32Array(mapped.slice(0));\n  const topK = Array.from(scores.slice(0, 16));\n  readbackBuffer.unmap();\n  return topK;\n}",
+    "after_code": "function encodeReadback(encoder, fullResultBuffer, compactReadbackBuffer) {\n  const TOP_K_REGION_SIZE = 16 * 4;\n\n  encoder.copyBufferToBuffer(\n    fullResultBuffer,\n    0,\n    compactReadbackBuffer,\n    0,\n    TOP_K_REGION_SIZE\n  );\n}\n\nasync function fetchTopK(compactReadbackBuffer) {\n  await compactReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = compactReadbackBuffer.getMappedRange();\n  const scores = new Float32Array(mapped.slice(0));\n  const topK = Array.from(scores);\n  compactReadbackBuffer.unmap();\n  return topK;\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_deferred_consumption",
+    "title": "Defer CPU consumption of readback data to avoid blocking the hot path",
+    "tags": "readback deferred consumption async pipeline latency",
+    "symptoms": [
+      "render loop waits immediately for data that is not needed until later",
+      "CPU hot path is blocked by mapAsync completion",
+      "frame logic mixes real-time work and slow inspection tasks"
+    ],
+    "pog": [
+      "schedule readback and consume the results in a later phase",
+      "keep render or compute submission independent from immediate CPU parsing",
+      "use a state machine to process completed readback buffers asynchronously"
+    ],
+    "before_code": "async function simulateAndReadback(sim) {\n  const encoder = sim.device.createCommandEncoder();\n  runSimulationPass(encoder, sim.pipeline, sim.bindGroup);\n  encoder.copyBufferToBuffer(sim.gpuResultBuffer, 0, sim.readbackBuffer, 0, sim.readbackSize);\n  sim.device.queue.submit([encoder.finish()]);\n\n  await sim.readbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = sim.readbackBuffer.getMappedRange();\n  const cpuData = new Float32Array(mapped.slice(0));\n  sim.latestCpuData = cpuData;\n  sim.readbackBuffer.unmap();\n\n  updateCharts(cpuData);\n}",
+    "after_code": "function simulateAndQueueReadback(sim) {\n  const encoder = sim.device.createCommandEncoder();\n  runSimulationPass(encoder, sim.pipeline, sim.bindGroup);\n  encoder.copyBufferToBuffer(sim.gpuResultBuffer, 0, sim.readbackBuffer, 0, sim.readbackSize);\n  sim.device.queue.submit([encoder.finish()]);\n\n  sim.pendingReadback = sim.readbackBuffer.mapAsync(GPUMapMode.READ).then(() => {\n    const mapped = sim.readbackBuffer.getMappedRange();\n    sim.latestCpuData = new Float32Array(mapped.slice(0));\n    sim.readbackReady = true;\n  });\n}\n\nfunction processCompletedReadback(sim) {\n  if (!sim.readbackReady) return;\n\n  updateCharts(sim.latestCpuData);\n  sim.readbackBuffer.unmap();\n  sim.readbackReady = false;\n  sim.pendingReadback = null;\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_double_buffered",
+    "title": "Use double-buffered readback to avoid stalling on the same buffer every frame",
+    "tags": "readback double buffer overlap mapAsync latency",
+    "symptoms": [
+      "same readback buffer is reused every frame and becomes a synchronization point",
+      "CPU waits for GPU completion before reusing the mapped buffer",
+      "pipeline overlap between GPU production and CPU consumption is poor"
+    ],
+    "pog": [
+      "alternate between two readback buffers",
+      "consume the previous frame's results while GPU writes the next one",
+      "avoid mapping and copying through a single shared readback target"
+    ],
+    "before_code": "async function frame(sim) {\n  const encoder = sim.device.createCommandEncoder();\n  runReductionPass(encoder, sim.pipeline, sim.bindGroup);\n  encoder.copyBufferToBuffer(sim.gpuSummaryBuffer, 0, sim.readbackBuffer, 0, sim.summarySize);\n  sim.device.queue.submit([encoder.finish()]);\n\n  await sim.readbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = sim.readbackBuffer.getMappedRange();\n  sim.summary = new Uint32Array(mapped.slice(0));\n  sim.readbackBuffer.unmap();\n}",
+    "after_code": "async function frame(sim, frameIndex) {\n  const writeBuffer = sim.readbackBuffers[frameIndex % 2];\n  const readBuffer = sim.readbackBuffers[(frameIndex + 1) % 2];\n\n  const encoder = sim.device.createCommandEncoder();\n  runReductionPass(encoder, sim.pipeline, sim.bindGroup);\n  encoder.copyBufferToBuffer(sim.gpuSummaryBuffer, 0, writeBuffer, 0, sim.summarySize);\n  sim.device.queue.submit([encoder.finish()]);\n\n  if (frameIndex > 0) {\n    await readBuffer.mapAsync(GPUMapMode.READ);\n    const mapped = readBuffer.getMappedRange();\n    sim.summary = new Uint32Array(mapped.slice(0));\n    readBuffer.unmap();\n  }\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_event_only",
+    "title": "Read back results only when an event requires CPU inspection",
+    "tags": "readback event driven picking query inspection",
+    "symptoms": [
+      "GPU picking or query results are read back continuously even when there is no user interaction",
+      "readback path is active during idle frames",
+      "application pays CPU cost for data that is often unused"
+    ],
+    "pog": [
+      "perform readback only in response to explicit events such as clicks or captures",
+      "skip mapAsync on frames where the CPU does not need GPU-produced values",
+      "make readback demand-driven rather than always-on"
+    ],
+    "before_code": "async function updatePicking(renderer) {\n  const encoder = renderer.device.createCommandEncoder();\n  encodePickingPass(encoder, renderer);\n  encoder.copyBufferToBuffer(renderer.pickResultGpuBuffer, 0, renderer.pickReadbackBuffer, 0, 16);\n  renderer.device.queue.submit([encoder.finish()]);\n\n  await renderer.pickReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = renderer.pickReadbackBuffer.getMappedRange();\n  const pickData = new Uint32Array(mapped.slice(0));\n  renderer.lastPickedId = pickData[0];\n  renderer.pickReadbackBuffer.unmap();\n}",
+    "after_code": "async function updatePicking(renderer) {\n  if (!renderer.input.consumePickRequest()) {\n    return;\n  }\n\n  const encoder = renderer.device.createCommandEncoder();\n  encodePickingPass(encoder, renderer);\n  encoder.copyBufferToBuffer(renderer.pickResultGpuBuffer, 0, renderer.pickReadbackBuffer, 0, 16);\n  renderer.device.queue.submit([encoder.finish()]);\n\n  await renderer.pickReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = renderer.pickReadbackBuffer.getMappedRange();\n  const pickData = new Uint32Array(mapped.slice(0));\n  renderer.lastPickedId = pickData[0];\n  renderer.pickReadbackBuffer.unmap();\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_compressed_summary",
+    "title": "Convert verbose GPU output into a compact summary buffer before CPU readback",
+    "tags": "readback compact summary compression metadata",
+    "symptoms": [
+      "application reads back verbose debug data to compute a few flags or counts",
+      "CPU-visible transfer size is much larger than the actual control information needed",
+      "full raw debug outputs are only useful for offline investigation"
+    ],
+    "pog": [
+      "write a compact summary buffer from GPU containing only control fields needed by CPU",
+      "reserve large raw-buffer readback for explicit offline debug mode",
+      "minimize bytes copied into MAP_READ resources"
+    ],
+    "before_code": "async function inspectTileClassifier(device, rawTileDebugReadbackBuffer) {\n  await rawTileDebugReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = rawTileDebugReadbackBuffer.getMappedRange();\n  const raw = new Uint32Array(mapped.slice(0));\n\n  let hotTiles = 0;\n  let overflowedTiles = 0;\n  for (let i = 0; i < raw.length; i += 4) {\n    if (raw[i + 1] > 64) hotTiles++;\n    if (raw[i + 2] !== 0) overflowedTiles++;\n  }\n\n  rawTileDebugReadbackBuffer.unmap();\n  return { hotTiles, overflowedTiles };\n}",
+    "after_code": "async function inspectTileClassifier(device, compactSummaryReadbackBuffer) {\n  await compactSummaryReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = compactSummaryReadbackBuffer.getMappedRange();\n  const summary = new Uint32Array(mapped.slice(0));\n\n  const result = {\n    hotTiles: summary[0],\n    overflowedTiles: summary[1],\n    maxLightsPerTile: summary[2]\n  };\n\n  compactSummaryReadbackBuffer.unmap();\n  return result;\n}\n\nfunction encodeTileClassifierSummaryPass(encoder, summaryPipeline, summaryBindGroup) {\n  const pass = encoder.beginComputePass();\n  pass.setPipeline(summaryPipeline);\n  pass.setBindGroup(0, summaryBindGroup);\n  pass.dispatchWorkgroups(1);\n  pass.end();\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_query_batching",
+    "title": "Batch multiple query results into a single occasional readback",
+    "tags": "readback query batching timestamps statistics",
+    "symptoms": [
+      "timestamp or statistics query results are resolved and read back after every frame",
+      "instrumentation overhead is high in debug and tuning builds",
+      "profiling data granularity is higher than needed for UI display"
+    ],
+    "pog": [
+      "accumulate multiple frames of query data in a result buffer",
+      "resolve and read back query results in batches",
+      "trade a small amount of latency for lower CPU-side synchronization cost"
+    ],
+    "before_code": "async function endFrameProfiling(renderer) {\n  const encoder = renderer.device.createCommandEncoder();\n  encoder.resolveQuerySet(renderer.querySet, 0, 2, renderer.queryResolveBuffer, 0);\n  encoder.copyBufferToBuffer(renderer.queryResolveBuffer, 0, renderer.queryReadbackBuffer, 0, 16);\n  renderer.device.queue.submit([encoder.finish()]);\n\n  await renderer.queryReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = renderer.queryReadbackBuffer.getMappedRange();\n  const timestamps = new BigUint64Array(mapped.slice(0));\n  renderer.gpuFrameTimeNs = Number(timestamps[1] - timestamps[0]);\n  renderer.queryReadbackBuffer.unmap();\n}",
+    "after_code": "async function endFrameProfiling(renderer, frameIndex) {\n  const encoder = renderer.device.createCommandEncoder();\n  const queryBase = (frameIndex % renderer.queryHistoryLength) * 2;\n  const byteOffset = (frameIndex % renderer.queryHistoryLength) * 16;\n\n  encoder.resolveQuerySet(renderer.querySet, queryBase, 2, renderer.queryResolveBuffer, byteOffset);\n  renderer.device.queue.submit([encoder.finish()]);\n\n  const shouldReadback = (frameIndex % renderer.queryHistoryLength) === (renderer.queryHistoryLength - 1);\n  if (!shouldReadback) return;\n\n  const copyEncoder = renderer.device.createCommandEncoder();\n  copyEncoder.copyBufferToBuffer(\n    renderer.queryResolveBuffer,\n    0,\n    renderer.queryReadbackBuffer,\n    0,\n    renderer.queryHistoryLength * 16\n  );\n  renderer.device.queue.submit([copyEncoder.finish()]);\n\n  await renderer.queryReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = renderer.queryReadbackBuffer.getMappedRange();\n  const timestamps = new BigUint64Array(mapped.slice(0));\n\n  renderer.gpuFrameSamples.length = 0;\n  for (let i = 0; i < timestamps.length; i += 2) {\n    renderer.gpuFrameSamples.push(Number(timestamps[i + 1] - timestamps[i]));\n  }\n\n  renderer.queryReadbackBuffer.unmap();\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_cpu_estimation_first",
+    "title": "Prefer CPU-side estimation and fall back to readback only for calibration",
+    "tags": "readback estimation calibration fallback monitoring",
+    "symptoms": [
+      "application reads back GPU-generated metrics every frame to estimate workload intensity",
+      "the metric changes slowly and can be approximated from CPU-side inputs",
+      "continuous readback is used to maintain a dashboard rather than control correctness"
+    ],
+    "pog": [
+      "estimate metrics from CPU-known workload parameters first",
+      "use occasional GPU readback to recalibrate or validate the estimate",
+      "separate correctness-critical readback from monitoring-only signals"
+    ],
+    "before_code": "async function updateStreamingBudget(streamer) {\n  const { readbackBuffer } = streamer;\n\n  await readbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = readbackBuffer.getMappedRange();\n  const values = new Uint32Array(mapped.slice(0));\n\n  streamer.metrics.visiblePages = values[0];\n  streamer.metrics.residentPages = values[1];\n  streamer.metrics.evictedPages = values[2];\n\n  readbackBuffer.unmap();\n\n  streamer.budget = Math.max(64, streamer.metrics.visiblePages * 2);\n}",
+    "after_code": "async function updateStreamingBudget(streamer, frameIndex) {\n  streamer.metrics.visiblePagesEstimate = streamer.visibilitySystem.currentVisiblePageCount;\n  streamer.budget = Math.max(64, streamer.metrics.visiblePagesEstimate * 2);\n\n  const CALIBRATION_INTERVAL = 120;\n  if ((frameIndex % CALIBRATION_INTERVAL) !== 0) {\n    return;\n  }\n\n  const { readbackBuffer } = streamer;\n  await readbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = readbackBuffer.getMappedRange();\n  const values = new Uint32Array(mapped.slice(0));\n\n  streamer.metrics.visiblePages = values[0];\n  streamer.metrics.residentPages = values[1];\n  streamer.metrics.evictedPages = values[2];\n  readbackBuffer.unmap();\n\n  streamer.metrics.visiblePagesEstimate = values[0];\n  streamer.budget = Math.max(64, streamer.metrics.visiblePagesEstimate * 2);\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_async_polling",
+    "title": "Poll for completed GPU work before reading back instead of forcing immediate synchronization",
+    "tags": "readback async polling onSubmittedWorkDone synchronization",
+    "symptoms": [
+      "CPU immediately maps the readback buffer after submission",
+      "mapAsync becomes a synchronization bottleneck in the hot path",
+      "application could tolerate slight latency in receiving the result"
+    ],
+    "pog": [
+      "submit work first and wait for queue completion in a later phase",
+      "poll readiness before attempting to map the buffer",
+      "keep producer and consumer steps decoupled"
+    ],
+    "before_code": "async function runAndRead(sim) {\n  const encoder = sim.device.createCommandEncoder();\n  encodeVisibilityPass(encoder, sim);\n  encoder.copyBufferToBuffer(sim.gpuCountBuffer, 0, sim.readbackBuffer, 0, 4);\n  sim.device.queue.submit([encoder.finish()]);\n\n  await sim.readbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = sim.readbackBuffer.getMappedRange();\n  sim.visibleCount = new Uint32Array(mapped.slice(0))[0];\n  sim.readbackBuffer.unmap();\n}",
+    "after_code": "function runAndQueueRead(sim) {\n  const encoder = sim.device.createCommandEncoder();\n  encodeVisibilityPass(encoder, sim);\n  encoder.copyBufferToBuffer(sim.gpuCountBuffer, 0, sim.readbackBuffer, 0, 4);\n  sim.device.queue.submit([encoder.finish()]);\n  sim.pendingQueueDone = sim.device.queue.onSubmittedWorkDone();\n}\n\nasync function pollCompletedRead(sim) {\n  if (!sim.pendingQueueDone) return false;\n\n  await sim.pendingQueueDone;\n  await sim.readbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = sim.readbackBuffer.getMappedRange();\n  sim.visibleCount = new Uint32Array(mapped.slice(0))[0];\n  sim.readbackBuffer.unmap();\n  sim.pendingQueueDone = null;\n  return true;\n}"
+  },
+  {
+    "case_id": "case_reduce_readback_offline_dump_mode",
+    "title": "Reserve full raw readback for explicit offline dump mode only",
+    "tags": "readback offline dump raw debug mode",
+    "symptoms": [
+      "raw GPU buffers are always read back for possible inspection",
+      "normal runtime pays the same cost as deep debugging mode",
+      "large debug dumps are rarely consumed during standard execution"
+    ],
+    "pog": [
+      "keep runtime mode on compact or no readback",
+      "enable full raw-buffer readback only in explicit offline debug capture mode",
+      "separate production monitoring paths from deep investigation paths"
+    ],
+    "before_code": "async function collectSolverDebugData(solver) {\n  await solver.debugReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = solver.debugReadbackBuffer.getMappedRange();\n  solver.lastDebugDump = new Float32Array(mapped.slice(0));\n  solver.debugReadbackBuffer.unmap();\n\n  analyzeSolverDump(solver.lastDebugDump);\n}",
+    "after_code": "async function collectSolverDebugData(solver) {\n  if (!solver.flags.enableOfflineDumpCapture) {\n    return;\n  }\n\n  await solver.debugReadbackBuffer.mapAsync(GPUMapMode.READ);\n  const mapped = solver.debugReadbackBuffer.getMappedRange();\n  solver.lastDebugDump = new Float32Array(mapped.slice(0));\n  solver.debugReadbackBuffer.unmap();\n\n  analyzeSolverDump(solver.lastDebugDump);\n}\n\nfunction updateSolverRuntimeMetrics(solver, compactMetrics) {\n  solver.metrics.iterations = compactMetrics.iterations;\n  solver.metrics.residual = compactMetrics.residual;\n  solver.metrics.activeConstraints = compactMetrics.activeConstraints;\n}"
+  }
+]

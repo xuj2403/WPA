@@ -1,0 +1,588 @@
+{
+  "CPU::webgpu-trace": [
+    {
+      "name": "requestAdapter",
+      "start": 1867.6000001430511,
+      "duration": 6.799999952316284
+    },
+    {
+      "name": "requestDevice",
+      "start": 1875.1000001430511,
+      "duration": 95.19999980926514
+    },
+    {
+      "name": "getContext('webgpu')",
+      "start": 1972.5000001430511,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "configure",
+      "start": 1973.3000001430511,
+      "duration": 1.3000000000000000
+    },
+    {
+      "name": "createSampler",
+      "start": 1975.4000001430511,
+      "duration": 0.3000000000000000
+    },
+    {
+      "name": "createBuffer(uniformBuffer)",
+      "start": 1976.0000001430511,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "createShaderModule(fullscreenVertexWGSL)",
+      "start": 1977.2000001430511,
+      "duration": 2.4000000953674316
+    },
+    {
+      "name": "createShaderModule(videoToTextureWGSL)",
+      "start": 1980.0000001430511,
+      "duration": 3.0000000000000000
+    },
+    {
+      "name": "createShaderModule(brightnessWGSL)",
+      "start": 1983.5000001430511,
+      "duration": 2.2999999523162840
+    },
+    {
+      "name": "createShaderModule(contrastWGSL)",
+      "start": 1986.1000001430511,
+      "duration": 2.2999999523162840
+    },
+    {
+      "name": "createShaderModule(saturationWGSL)",
+      "start": 1988.7000001430511,
+      "duration": 2.3999998569488525
+    },
+    {
+      "name": "createShaderModule(exposureWGSL)",
+      "start": 1991.4000001430511,
+      "duration": 2.2000000476837160
+    },
+    {
+      "name": "createShaderModule(blurWGSL)",
+      "start": 1994.0000001430511,
+      "duration": 3.5000000000000000
+    },
+    {
+      "name": "createShaderModule(glitchWGSL)",
+      "start": 1997.9000001430511,
+      "duration": 3.3999998569488525
+    },
+    {
+      "name": "createShaderModule(pixelateWGSL)",
+      "start": 2001.7000001430511,
+      "duration": 2.6999998092651367
+    },
+    {
+      "name": "createRenderPipeline(videoPipeline)",
+      "start": 2005.0000001430511,
+      "duration": 16.600000143051147
+    },
+    {
+      "name": "createRenderPipeline(brightnessPipeline)",
+      "start": 2022.2000001430511,
+      "duration": 11.300000190734863
+    },
+    {
+      "name": "createRenderPipeline(contrastPipeline)",
+      "start": 2034.0000001430511,
+      "duration": 11.0000000000000000
+    },
+    {
+      "name": "createRenderPipeline(saturationPipeline)",
+      "start": 2045.5000001430511,
+      "duration": 11.799999952316284
+    },
+    {
+      "name": "createRenderPipeline(exposurePipeline)",
+      "start": 2057.9000001430511,
+      "duration": 10.699999809265137
+    },
+    {
+      "name": "createRenderPipeline(blurPipeline)",
+      "start": 2069.0000001430511,
+      "duration": 13.600000143051147
+    },
+    {
+      "name": "createRenderPipeline(glitchPipeline)",
+      "start": 2083.1000001430511,
+      "duration": 12.5000000000000000
+    },
+    {
+      "name": "createRenderPipeline(pixelatePipeline)",
+      "start": 2096.1000001430511,
+      "duration": 10.899999856948853
+    },
+
+    {
+      "name": "queue.writeBuffer(uniformBuffer)",
+      "start": 53800.100000095367,
+      "duration": 0.6000001430511475
+    },
+    {
+      "name": "createCommandEncoder",
+      "start": 53801.000000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "importExternalTexture(video)",
+      "start": 53801.500000095367,
+      "duration": 0.4000000953674316
+    },
+
+    {
+      "name": "createTexture(intermediateTexture_pass0)",
+      "start": 53802.100000095367,
+      "duration": 0.8999998569488525
+    },
+    {
+      "name": "createView(intermediateTexture_pass0)",
+      "start": 53803.200000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(videoPipeline)",
+      "start": 53803.500000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(videoToTexture)",
+      "start": 53804.300000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(videoPipeline)",
+      "start": 53804.700000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(videoBindGroup)",
+      "start": 53804.900000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(videoFullscreen)",
+      "start": 53805.100000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(videoToTexture)",
+      "start": 53805.500000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "createTexture(intermediateTexture_pass1)",
+      "start": 53806.000000095367,
+      "duration": 0.9000000953674316
+    },
+    {
+      "name": "createView(intermediateTexture_pass1)",
+      "start": 53807.100000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(brightnessPipeline)",
+      "start": 53807.300000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(brightnessPass)",
+      "start": 53808.000000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(brightnessPipeline)",
+      "start": 53808.400000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(brightnessBindGroup)",
+      "start": 53808.600000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(brightnessFullscreen)",
+      "start": 53808.800000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(brightnessPass)",
+      "start": 53809.200000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "createTexture(intermediateTexture_pass2)",
+      "start": 53809.700000095367,
+      "duration": 0.8999998569488525
+    },
+    {
+      "name": "createView(intermediateTexture_pass2)",
+      "start": 53810.800000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(contrastPipeline)",
+      "start": 53811.000000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(contrastPass)",
+      "start": 53811.700000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(contrastPipeline)",
+      "start": 53812.100000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(contrastBindGroup)",
+      "start": 53812.300000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(contrastFullscreen)",
+      "start": 53812.500000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(contrastPass)",
+      "start": 53812.900000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "createTexture(intermediateTexture_pass3)",
+      "start": 53813.400000095367,
+      "duration": 0.9000000953674316
+    },
+    {
+      "name": "createView(intermediateTexture_pass3)",
+      "start": 53814.500000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(saturationPipeline)",
+      "start": 53814.700000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(saturationPass)",
+      "start": 53815.400000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(saturationPipeline)",
+      "start": 53815.800000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(saturationBindGroup)",
+      "start": 53816.000000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(saturationFullscreen)",
+      "start": 53816.200000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(saturationPass)",
+      "start": 53816.600000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "createTexture(intermediateTexture_pass4)",
+      "start": 53817.100000095367,
+      "duration": 0.8999998569488525
+    },
+    {
+      "name": "createView(intermediateTexture_pass4)",
+      "start": 53818.200000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(exposurePipeline)",
+      "start": 53818.400000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(exposurePass)",
+      "start": 53819.100000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(exposurePipeline)",
+      "start": 53819.500000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(exposureBindGroup)",
+      "start": 53819.700000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(exposureFullscreen)",
+      "start": 53819.900000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(exposurePass)",
+      "start": 53820.300000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "queue.writeBuffer(uniformBuffer_for_blurX)",
+      "start": 53820.700000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "createTexture(intermediateTexture_pass5_blurX)",
+      "start": 53821.400000095367,
+      "duration": 0.9000000953674316
+    },
+    {
+      "name": "createView(intermediateTexture_pass5_blurX)",
+      "start": 53822.500000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(blurPipeline_X)",
+      "start": 53822.700000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(blurXPass)",
+      "start": 53823.400000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(blurPipeline)",
+      "start": 53823.800000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(blurXBindGroup)",
+      "start": 53824.000000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(blurXFullscreen)",
+      "start": 53824.200000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(blurXPass)",
+      "start": 53824.600000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "queue.writeBuffer(uniformBuffer_for_blurY)",
+      "start": 53825.000000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "createTexture(intermediateTexture_pass6_blurY)",
+      "start": 53825.700000095367,
+      "duration": 0.8999998569488525
+    },
+    {
+      "name": "createView(intermediateTexture_pass6_blurY)",
+      "start": 53826.800000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(blurPipeline_Y)",
+      "start": 53827.000000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(blurYPass)",
+      "start": 53827.700000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(blurPipeline)",
+      "start": 53828.100000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(blurYBindGroup)",
+      "start": 53828.300000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(blurYFullscreen)",
+      "start": 53828.500000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(blurYPass)",
+      "start": 53828.900000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "queue.writeBuffer(uniformBuffer_restore_common_params)",
+      "start": 53829.300000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "createTexture(intermediateTexture_pass7_glitch)",
+      "start": 53830.000000095367,
+      "duration": 0.9000000953674316
+    },
+    {
+      "name": "createView(intermediateTexture_pass7_glitch)",
+      "start": 53831.100000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "createBindGroup(glitchPipeline)",
+      "start": 53831.300000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(glitchPass)",
+      "start": 53832.000000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(glitchPipeline)",
+      "start": 53832.400000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(glitchBindGroup)",
+      "start": 53832.600000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(glitchFullscreen)",
+      "start": 53832.800000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(glitchPass)",
+      "start": 53833.200000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "createBindGroup(pixelatePipeline)",
+      "start": 53833.700000095367,
+      "duration": 0.5000000000000000
+    },
+    {
+      "name": "beginRenderPass(presentPass)",
+      "start": 53834.400000095367,
+      "duration": 0.2999999523162842
+    },
+    {
+      "name": "setPipeline(pixelatePipeline)",
+      "start": 53834.800000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "setBindGroup(pixelateBindGroup)",
+      "start": 53835.000000095367,
+      "duration": 0.10000014305114746
+    },
+    {
+      "name": "draw(presentFullscreen)",
+      "start": 53835.200000095367,
+      "duration": 0.20000004768371582
+    },
+    {
+      "name": "end(presentPass)",
+      "start": 53835.600000095367,
+      "duration": 0.10000014305114746
+    },
+
+    {
+      "name": "finish",
+      "start": 53836.100000095367,
+      "duration": 0.4000000953674316
+    },
+    {
+      "name": "queue.submit",
+      "start": 53836.800000095367,
+      "duration": 0.20000004768371582
+    }
+  ],
+  "GPU::submit": [
+    {
+      "name": [
+        {
+          "pass": "videoToTexture",
+          "drawCalls": 1,
+          "source": "externalVideo",
+          "target": "intermediateTexture_pass0"
+        },
+        {
+          "pass": "brightnessPass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass0",
+          "target": "intermediateTexture_pass1"
+        },
+        {
+          "pass": "contrastPass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass1",
+          "target": "intermediateTexture_pass2"
+        },
+        {
+          "pass": "saturationPass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass2",
+          "target": "intermediateTexture_pass3"
+        },
+        {
+          "pass": "exposurePass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass3",
+          "target": "intermediateTexture_pass4"
+        }
+      ],
+      "start": 53837.40000009537,
+      "duration": 4120.600000143051
+    },
+    {
+      "name": [
+        {
+          "pass": "blurXPass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass4",
+          "target": "intermediateTexture_pass5_blurX"
+        },
+        {
+          "pass": "blurYPass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass5_blurX",
+          "target": "intermediateTexture_pass6_blurY"
+        },
+        {
+          "pass": "glitchPass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass6_blurY",
+          "target": "intermediateTexture_pass7_glitch"
+        },
+        {
+          "pass": "presentPass",
+          "drawCalls": 1,
+          "source": "intermediateTexture_pass7_glitch",
+          "target": "swapchainTexture"
+        }
+      ],
+      "start": 57960.10000009537,
+      "duration": 6215.799999952316
+    }
+  ]
+}

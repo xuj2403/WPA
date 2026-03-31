@@ -1,16 +1,189 @@
-{
-  "case_id": "case_batch_writes",
-  "title": "Batch writeBuffer updates",
-  "tags": "writeBuffer staging batch transfer",
-  "symptoms": [
-    "many small queue.writeBuffer operations",
-    "high CPU overhead from command submission",
-    "buffer upload stalls"
-  ],
-  "pog": [
-    "merge uploads into fewer writes",
-    "use staging or ring buffer"
-  ],
-  "before_code": "queue.writeBuffer(buffer, offset, data);",
-  "after_code": "batchedWriteBuffer(device, queue, buffer, updates);"
-}
+[
+  {
+    "case_id": "case_batch_writes_merge_small_uniform_updates",
+    "title": "Merge many small uniform updates into a single batched writeBuffer",
+    "tags": "writebuffer batch uniform cpu overhead transfer",
+    "symptoms": [
+      "many small queue.writeBuffer calls per frame",
+      "CPU time increases with object count",
+      "driver overhead dominates data upload"
+    ],
+    "pog": [
+      "merge scattered uniform updates into one contiguous staging array",
+      "write once per frame instead of once per object",
+      "use offsets in shader or dynamic indexing to access per-object data"
+    ],
+    "before_code": "function uploadPerObjectUniforms(device, uniformBuffer, objects) {\n  const stride = 256;\n\n  for (let i = 0; i < objects.length; i++) {\n    const obj = objects[i];\n    const tmp = new Float32Array(16 + 4);\n\n    tmp.set(obj.modelMatrix, 0);\n    tmp[16] = obj.color[0];\n    tmp[17] = obj.color[1];\n    tmp[18] = obj.color[2];\n    tmp[19] = obj.color[3];\n\n    device.queue.writeBuffer(\n      uniformBuffer,\n      i * stride,\n      tmp.buffer,\n      tmp.byteOffset,\n      tmp.byteLength\n    );\n  }\n}",
+    "after_code": "function uploadPerObjectUniforms(device, uniformBuffer, objects) {\n  const stride = 256;\n  const batched = new ArrayBuffer(objects.length * stride);\n\n  for (let i = 0; i < objects.length; i++) {\n    const obj = objects[i];\n    const view = new Float32Array(batched, i * stride, 20);\n\n    view.set(obj.modelMatrix, 0);\n    view[16] = obj.color[0];\n    view[17] = obj.color[1];\n    view[18] = obj.color[2];\n    view[19] = obj.color[3];\n  }\n\n  device.queue.writeBuffer(\n    uniformBuffer,\n    0,\n    batched,\n    0,\n    batched.byteLength\n  );\n}"
+  },
+  {
+    "case_id": "case_batch_writes_merge_multi_segment_upload",
+    "title": "Merge adjacent logical data segments into one contiguous upload",
+    "tags": "writebuffer batch segments contiguous upload",
+    "symptoms": [
+      "geometry upload split into many adjacent writes",
+      "CPU overhead from repeated writeBuffer calls",
+      "upload phase becomes expensive during asset streaming"
+    ],
+    "pog": [
+      "pack related data into a single contiguous blob before upload",
+      "reduce repeated queue.writeBuffer invocations",
+      "track offsets in metadata instead of separate uploads"
+    ],
+    "before_code": "function uploadMesh(device, meshBuffer, mesh) {\n  let offset = 0;\n\n  device.queue.writeBuffer(meshBuffer, offset, mesh.positions);\n  offset += mesh.positions.byteLength;\n\n  device.queue.writeBuffer(meshBuffer, offset, mesh.normals);\n  offset += mesh.normals.byteLength;\n\n  device.queue.writeBuffer(meshBuffer, offset, mesh.uvs);\n  offset += mesh.uvs.byteLength;\n\n  device.queue.writeBuffer(meshBuffer, offset, mesh.indices);\n\n  return {\n    positionsOffset: 0,\n    normalsOffset: mesh.positions.byteLength,\n    uvsOffset: mesh.positions.byteLength + mesh.normals.byteLength,\n    indicesOffset: mesh.positions.byteLength + mesh.normals.byteLength + mesh.uvs.byteLength\n  };\n}",
+    "after_code": "function uploadMesh(device, meshBuffer, mesh) {\n  const totalSize =\n    mesh.positions.byteLength +\n    mesh.normals.byteLength +\n    mesh.uvs.byteLength +\n    mesh.indices.byteLength;\n\n  const merged = new Uint8Array(totalSize);\n  let offset = 0;\n\n  merged.set(new Uint8Array(mesh.positions.buffer, mesh.positions.byteOffset, mesh.positions.byteLength), offset);\n  const positionsOffset = offset;\n  offset += mesh.positions.byteLength;\n\n  merged.set(new Uint8Array(mesh.normals.buffer, mesh.normals.byteOffset, mesh.normals.byteLength), offset);\n  const normalsOffset = offset;\n  offset += mesh.normals.byteLength;\n\n  merged.set(new Uint8Array(mesh.uvs.buffer, mesh.uvs.byteOffset, mesh.uvs.byteLength), offset);\n  const uvsOffset = offset;\n  offset += mesh.uvs.byteLength;\n\n  merged.set(new Uint8Array(mesh.indices.buffer, mesh.indices.byteOffset, mesh.indices.byteLength), offset);\n  const indicesOffset = offset;\n\n  device.queue.writeBuffer(meshBuffer, 0, merged);\n\n  return { positionsOffset, normalsOffset, uvsOffset, indicesOffset };\n}"
+  },
+  {
+    "case_id": "case_batch_writes_frame_staging_ring_buffer",
+    "title": "Use a per-frame staging ring buffer instead of many transient writes",
+    "tags": "writebuffer ring-buffer staging frame upload",
+    "symptoms": [
+      "many subsystems upload small chunks independently",
+      "per-frame allocations and writes are fragmented",
+      "CPU overhead increases as systems scale"
+    ],
+    "pog": [
+      "accumulate frame uploads into a ring buffer",
+      "issue a single writeBuffer for the used range",
+      "return offsets to subsystems instead of writing immediately"
+    ],
+    "before_code": "function updateFrameData(device, frameBuffer, cameraData, lightData, materialData) {\n  device.queue.writeBuffer(frameBuffer, 0, cameraData);\n  device.queue.writeBuffer(frameBuffer, 1024, lightData);\n  device.queue.writeBuffer(frameBuffer, 4096, materialData);\n\n  return {\n    cameraOffset: 0,\n    lightOffset: 1024,\n    materialOffset: 4096\n  };\n}",
+    "after_code": "class FrameUploadRing {\n  constructor(capacity) {\n    this.buffer = new ArrayBuffer(capacity);\n    this.bytes = new Uint8Array(this.buffer);\n    this.capacity = capacity;\n    this.offset = 0;\n  }\n\n  reset() {\n    this.offset = 0;\n  }\n\n  alloc(typedArray, alignment = 256) {\n    const aligned = Math.ceil(this.offset / alignment) * alignment;\n    const src = new Uint8Array(\n      typedArray.buffer,\n      typedArray.byteOffset,\n      typedArray.byteLength\n    );\n\n    this.bytes.set(src, aligned);\n    this.offset = aligned + typedArray.byteLength;\n    return aligned;\n  }\n}\n\nfunction updateFrameData(device, gpuFrameBuffer, uploadRing, cameraData, lightData, materialData) {\n  uploadRing.reset();\n\n  const cameraOffset = uploadRing.alloc(cameraData);\n  const lightOffset = uploadRing.alloc(lightData);\n  const materialOffset = uploadRing.alloc(materialData);\n\n  device.queue.writeBuffer(gpuFrameBuffer, 0, uploadRing.buffer, 0, uploadRing.offset);\n\n  return { cameraOffset, lightOffset, materialOffset };\n}"
+  },
+  {
+    "case_id": "case_batch_writes_defer_subsystem_uploads",
+    "title": "Defer subsystem uploads and flush them together once per frame",
+    "tags": "writebuffer deferred flush batching subsystem",
+    "symptoms": [
+      "renderer, particles, and postprocess each call writeBuffer separately",
+      "upload order is scattered across codebase",
+      "hard to control upload frequency and volume"
+    ],
+    "pog": [
+      "collect upload requests into a central uploader",
+      "merge uploads before flushing to GPU",
+      "separate data preparation from actual queue submission"
+    ],
+    "before_code": "function updateRenderer(device, gpuBuffer, rendererState) {\n  device.queue.writeBuffer(gpuBuffer, 0, rendererState.camera);\n}\n\nfunction updateParticles(device, gpuBuffer, particleState) {\n  device.queue.writeBuffer(gpuBuffer, 2048, particleState.params);\n}\n\nfunction updatePostFX(device, gpuBuffer, postfxState) {\n  device.queue.writeBuffer(gpuBuffer, 4096, postfxState.params);\n}\n\nfunction frame(device, gpuBuffer, rendererState, particleState, postfxState) {\n  updateRenderer(device, gpuBuffer, rendererState);\n  updateParticles(device, gpuBuffer, particleState);\n  updatePostFX(device, gpuBuffer, postfxState);\n}",
+    "after_code": "class UploadCollector {\n  constructor(totalSize) {\n    this.bytes = new Uint8Array(totalSize);\n    this.maxWritten = 0;\n  }\n\n  queueWrite(offset, typedArray) {\n    const src = new Uint8Array(\n      typedArray.buffer,\n      typedArray.byteOffset,\n      typedArray.byteLength\n    );\n    this.bytes.set(src, offset);\n    this.maxWritten = Math.max(this.maxWritten, offset + typedArray.byteLength);\n  }\n\n  flush(device, gpuBuffer) {\n    if (this.maxWritten > 0) {\n      device.queue.writeBuffer(gpuBuffer, 0, this.bytes.buffer, 0, this.maxWritten);\n    }\n    this.maxWritten = 0;\n  }\n}\n\nfunction frame(device, gpuBuffer, uploader, rendererState, particleState, postfxState) {\n  uploader.queueWrite(0, rendererState.camera);\n  uploader.queueWrite(2048, particleState.params);\n  uploader.queueWrite(4096, postfxState.params);\n  uploader.flush(device, gpuBuffer);\n}"
+  },
+  {
+    "case_id": "case_batch_writes_instance_transform_packing",
+    "title": "Pack per-instance transforms into one upload for instanced rendering",
+    "tags": "writebuffer instancing transforms batching",
+    "symptoms": [
+      "one writeBuffer per instance transform",
+      "instanced rendering still has high CPU overhead",
+      "large instance counts degrade frame time"
+    ],
+    "pog": [
+      "pack all instance matrices into one typed array",
+      "issue one upload for all active instances",
+      "keep instance data tightly packed for GPU access"
+    ],
+    "before_code": "function uploadInstanceData(device, instanceBuffer, instances) {\n  const stride = 64;\n\n  for (let i = 0; i < instances.length; i++) {\n    const matrix = new Float32Array(instances[i].worldMatrix);\n    device.queue.writeBuffer(\n      instanceBuffer,\n      i * stride,\n      matrix.buffer,\n      matrix.byteOffset,\n      matrix.byteLength\n    );\n  }\n}",
+    "after_code": "function uploadInstanceData(device, instanceBuffer, instances) {\n  const strideFloats = 16;\n  const packed = new Float32Array(instances.length * strideFloats);\n\n  for (let i = 0; i < instances.length; i++) {\n    packed.set(instances[i].worldMatrix, i * strideFloats);\n  }\n\n  device.queue.writeBuffer(\n    instanceBuffer,\n    0,\n    packed.buffer,\n    packed.byteOffset,\n    packed.byteLength\n  );\n}"
+  },
+  {
+    "case_id": "case_batch_writes_material_parameter_atlas",
+    "title": "Upload all material parameters in a single material table update",
+    "tags": "writebuffer materials table batch",
+    "symptoms": [
+      "material changes trigger many small uploads",
+      "draw-heavy scenes spend too much time updating material buffers",
+      "CPU cost scales with number of materials"
+    ],
+    "pog": [
+      "build a material parameter table on CPU",
+      "upload the full table once when materials change",
+      "index material data by material id in shader"
+    ],
+    "before_code": "function syncMaterials(device, materialBuffer, materials) {\n  const stride = 64;\n\n  for (let i = 0; i < materials.length; i++) {\n    const m = materials[i];\n    const tmp = new Float32Array(16);\n\n    tmp[0] = m.baseColor[0];\n    tmp[1] = m.baseColor[1];\n    tmp[2] = m.baseColor[2];\n    tmp[3] = m.baseColor[3];\n    tmp[4] = m.metallic;\n    tmp[5] = m.roughness;\n    tmp[6] = m.normalScale;\n    tmp[7] = m.emissiveStrength;\n\n    device.queue.writeBuffer(\n      materialBuffer,\n      i * stride,\n      tmp.buffer,\n      tmp.byteOffset,\n      tmp.byteLength\n    );\n  }\n}",
+    "after_code": "function syncMaterials(device, materialBuffer, materials) {\n  const strideFloats = 16;\n  const packed = new Float32Array(materials.length * strideFloats);\n\n  for (let i = 0; i < materials.length; i++) {\n    const m = materials[i];\n    const base = i * strideFloats;\n\n    packed[base + 0] = m.baseColor[0];\n    packed[base + 1] = m.baseColor[1];\n    packed[base + 2] = m.baseColor[2];\n    packed[base + 3] = m.baseColor[3];\n    packed[base + 4] = m.metallic;\n    packed[base + 5] = m.roughness;\n    packed[base + 6] = m.normalScale;\n    packed[base + 7] = m.emissiveStrength;\n  }\n\n  device.queue.writeBuffer(\n    materialBuffer,\n    0,\n    packed.buffer,\n    packed.byteOffset,\n    packed.byteLength\n  );\n}"
+  },
+  {
+    "case_id": "case_batch_writes_sparse_region_coalescing",
+    "title": "Coalesce nearby sparse updates into larger contiguous regions",
+    "tags": "writebuffer sparse updates coalescing",
+    "symptoms": [
+      "buffer regions updated sparsely but close to each other",
+      "many small uploads with nearby offsets",
+      "CPU overhead high despite moderate total data size"
+    ],
+    "pog": [
+      "sort pending updates by offset",
+      "merge nearby ranges into one CPU-side staging block",
+      "upload coalesced regions instead of individual writes"
+    ],
+    "before_code": "function flushSparseUpdates(device, gpuBuffer, pendingWrites) {\n  for (const write of pendingWrites) {\n    device.queue.writeBuffer(\n      gpuBuffer,\n      write.offset,\n      write.data.buffer,\n      write.data.byteOffset,\n      write.data.byteLength\n    );\n  }\n}",
+    "after_code": "function flushSparseUpdates(device, gpuBuffer, pendingWrites, gapThreshold = 128) {\n  pendingWrites.sort((a, b) => a.offset - b.offset);\n\n  let i = 0;\n  while (i < pendingWrites.length) {\n    let start = pendingWrites[i].offset;\n    let end = pendingWrites[i].offset + pendingWrites[i].data.byteLength;\n    let j = i + 1;\n\n    while (j < pendingWrites.length) {\n      const nextStart = pendingWrites[j].offset;\n      const nextEnd = pendingWrites[j].offset + pendingWrites[j].data.byteLength;\n      if (nextStart - end > gapThreshold) break;\n      end = Math.max(end, nextEnd);\n      j++;\n    }\n\n    const merged = new Uint8Array(end - start);\n    for (let k = i; k < j; k++) {\n      const write = pendingWrites[k];\n      const src = new Uint8Array(write.data.buffer, write.data.byteOffset, write.data.byteLength);\n      merged.set(src, write.offset - start);\n    }\n\n    device.queue.writeBuffer(gpuBuffer, start, merged);\n    i = j;\n  }\n}"
+  },
+  {
+    "case_id": "case_batch_writes_animation_palette_upload",
+    "title": "Batch skeletal animation palette upload once per skeleton",
+    "tags": "writebuffer animation bones palette batch",
+    "symptoms": [
+      "bone matrices uploaded one by one",
+      "animation update cost increases with skeleton size",
+      "crowd scenes become CPU bound"
+    ],
+    "pog": [
+      "pack the full bone palette into one array",
+      "upload one skeleton palette per animated mesh",
+      "reuse temporary palette buffers to reduce allocations"
+    ],
+    "before_code": "function uploadSkeleton(device, skinBuffer, skeleton) {\n  const boneStride = 64;\n\n  for (let i = 0; i < skeleton.bones.length; i++) {\n    const matrix = new Float32Array(skeleton.bones[i].skinningMatrix);\n    device.queue.writeBuffer(\n      skinBuffer,\n      i * boneStride,\n      matrix.buffer,\n      matrix.byteOffset,\n      matrix.byteLength\n    );\n  }\n}",
+    "after_code": "function uploadSkeleton(device, skinBuffer, skeleton) {\n  const palette = new Float32Array(skeleton.bones.length * 16);\n\n  for (let i = 0; i < skeleton.bones.length; i++) {\n    palette.set(skeleton.bones[i].skinningMatrix, i * 16);\n  }\n\n  device.queue.writeBuffer(\n    skinBuffer,\n    0,\n    palette.buffer,\n    palette.byteOffset,\n    palette.byteLength\n  );\n}"
+  },
+  {
+    "case_id": "case_batch_writes_particle_spawn_burst",
+    "title": "Batch particle spawn data uploads for burst-heavy systems",
+    "tags": "writebuffer particles burst spawn batch",
+    "symptoms": [
+      "spawning many particles causes repeated small uploads",
+      "particle system update spikes during burst events",
+      "CPU overhead dominates emission phase"
+    ],
+    "pog": [
+      "aggregate spawn records into one spawn buffer update",
+      "append particle initial states on CPU first",
+      "flush one write for the full burst"
+    ],
+    "before_code": "function emitParticles(device, particleBuffer, spawns, baseOffset) {\n  const stride = 32;\n\n  for (let i = 0; i < spawns.length; i++) {\n    const s = spawns[i];\n    const tmp = new Float32Array(8);\n\n    tmp[0] = s.position[0];\n    tmp[1] = s.position[1];\n    tmp[2] = s.position[2];\n    tmp[3] = s.life;\n    tmp[4] = s.velocity[0];\n    tmp[5] = s.velocity[1];\n    tmp[6] = s.velocity[2];\n    tmp[7] = s.size;\n\n    device.queue.writeBuffer(\n      particleBuffer,\n      baseOffset + i * stride,\n      tmp.buffer,\n      tmp.byteOffset,\n      tmp.byteLength\n    );\n  }\n}",
+    "after_code": "function emitParticles(device, particleBuffer, spawns, baseOffset) {\n  const packed = new Float32Array(spawns.length * 8);\n\n  for (let i = 0; i < spawns.length; i++) {\n    const s = spawns[i];\n    const base = i * 8;\n\n    packed[base + 0] = s.position[0];\n    packed[base + 1] = s.position[1];\n    packed[base + 2] = s.position[2];\n    packed[base + 3] = s.life;\n    packed[base + 4] = s.velocity[0];\n    packed[base + 5] = s.velocity[1];\n    packed[base + 6] = s.velocity[2];\n    packed[base + 7] = s.size;\n  }\n\n  device.queue.writeBuffer(\n    particleBuffer,\n    baseOffset,\n    packed.buffer,\n    packed.byteOffset,\n    packed.byteLength\n  );\n}"
+  },
+  {
+    "case_id": "case_batch_writes_camera_cluster_light_data",
+    "title": "Batch clustered lighting data uploads into one frame buffer update",
+    "tags": "writebuffer clustered-lighting batch frame-data",
+    "symptoms": [
+      "camera, cluster planes, and light list uploaded separately",
+      "lighting pass setup has many small CPU-to-GPU transfers",
+      "frame preparation overhead grows with light count"
+    ],
+    "pog": [
+      "assemble all clustered-lighting frame data into one blob",
+      "perform a single upload for camera and cluster metadata",
+      "store sub-region offsets in a CPU-side layout description"
+    ],
+    "before_code": "function uploadClusterFrame(device, clusterBuffer, frame) {\n  device.queue.writeBuffer(clusterBuffer, 0, frame.cameraData);\n  device.queue.writeBuffer(clusterBuffer, 512, frame.clusterPlanes);\n  device.queue.writeBuffer(clusterBuffer, 4096, frame.lightGrid);\n  device.queue.writeBuffer(clusterBuffer, 16384, frame.lightIndices);\n\n  return {\n    cameraOffset: 0,\n    clusterPlanesOffset: 512,\n    lightGridOffset: 4096,\n    lightIndicesOffset: 16384\n  };\n}",
+    "after_code": "function uploadClusterFrame(device, clusterBuffer, frame) {\n  const ranges = [\n    frame.cameraData,\n    frame.clusterPlanes,\n    frame.lightGrid,\n    frame.lightIndices\n  ];\n\n  let totalSize = 0;\n  const offsets = [];\n  for (const r of ranges) {\n    offsets.push(totalSize);\n    totalSize += r.byteLength;\n  }\n\n  const merged = new Uint8Array(totalSize);\n  for (let i = 0; i < ranges.length; i++) {\n    const src = new Uint8Array(ranges[i].buffer, ranges[i].byteOffset, ranges[i].byteLength);\n    merged.set(src, offsets[i]);\n  }\n\n  device.queue.writeBuffer(clusterBuffer, 0, merged);\n\n  return {\n    cameraOffset: offsets[0],\n    clusterPlanesOffset: offsets[1],\n    lightGridOffset: offsets[2],\n    lightIndicesOffset: offsets[3]\n  };\n}"
+  },
+  {
+    "case_id": "case_batch_writes_double_buffered_upload_pages",
+    "title": "Use double-buffered upload pages to batch writes without stalling producers",
+    "tags": "writebuffer double-buffer upload-pages frame-pipeline",
+    "symptoms": [
+      "multiple systems upload data concurrently during frame build",
+      "shared temporary upload memory becomes hard to manage",
+      "CPU-side upload buffers are overwritten too early"
+    ],
+    "pog": [
+      "use two CPU upload pages and swap every frame",
+      "batch all writes into the active page",
+      "flush the active page once after frame data preparation"
+    ],
+    "before_code": "function buildFrame(device, gpuBuffer, systems) {\n  for (const system of systems) {\n    const packet = system.buildUploadPacket();\n    device.queue.writeBuffer(\n      gpuBuffer,\n      packet.offset,\n      packet.data.buffer,\n      packet.data.byteOffset,\n      packet.data.byteLength\n    );\n  }\n}",
+    "after_code": "class UploadPageManager {\n  constructor(pageSize) {\n    this.pages = [new Uint8Array(pageSize), new Uint8Array(pageSize)];\n    this.pageIndex = 0;\n    this.cursor = 0;\n  }\n\n  beginFrame() {\n    this.pageIndex = 1 - this.pageIndex;\n    this.cursor = 0;\n  }\n\n  alloc(data, alignment = 256) {\n    this.cursor = Math.ceil(this.cursor / alignment) * alignment;\n    const offset = this.cursor;\n    this.pages[this.pageIndex].set(\n      new Uint8Array(data.buffer, data.byteOffset, data.byteLength),\n      offset\n    );\n    this.cursor += data.byteLength;\n    return offset;\n  }\n\n  flush(device, gpuBuffer) {\n    device.queue.writeBuffer(\n      gpuBuffer,\n      0,\n      this.pages[this.pageIndex].buffer,\n      0,\n      this.cursor\n    );\n  }\n}\n\nfunction buildFrame(device, gpuBuffer, uploader, systems) {\n  uploader.beginFrame();\n\n  for (const system of systems) {\n    const packet = system.buildUploadPacket();\n    packet.gpuOffset = uploader.alloc(packet.data);\n  }\n\n  uploader.flush(device, gpuBuffer);\n}"
+  }
+]

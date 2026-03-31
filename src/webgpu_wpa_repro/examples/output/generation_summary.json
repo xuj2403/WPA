@@ -4,7 +4,7 @@
     "将逐帧 createBindGroup 改为带 key 的缓存复用。",
     "将同步 createComputePipeline 替换为 createComputePipelineAsync。",
     "插入 batchedWriteBuffer 辅助函数，便于后续合并细粒度写入。",
-    "参考知识库案例: case_batch_writes, case_reduce_readback, case_bind_group_cache"
+    "参考知识库案例: case_batch_writes_double_buffered_upload_pages, case_reduce_readback_offline_dump_mode, case_bind_group_cache_prebuild_frame_resources"
   ],
   "applied_rules": [
     "bind_group_cache",
