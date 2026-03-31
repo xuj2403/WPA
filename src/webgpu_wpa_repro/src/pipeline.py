@@ -42,12 +42,12 @@ def main() -> None:
     write_text(out_dir / 'optimized.js', result.optimized_code)
 
     print('=== POG ===')
-    # print(to_pretty_json([item.__dict__ for item in pog_items]))
+    print(to_pretty_json([item.__dict__ for item in pog_items]))
     print('\n=== Retrieved cases ===')
-    # print(to_pretty_json([case.__dict__ for case in cases]))
-    # print('\n=== Generated summary ===')
-    # print(to_pretty_json(result.__dict__))
-    # print(f'\nOptimized code written to: {out_dir / "optimized.js"}')
+    print(to_pretty_json([case.__dict__ for case in cases]))
+    print('\n=== Generated summary ===')
+    print(to_pretty_json(result.__dict__))
+    print(f'\nOptimized code written to: {out_dir / "optimized.js"}')
 
 
 if __name__ == '__main__':
